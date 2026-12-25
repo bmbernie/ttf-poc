@@ -6,7 +6,7 @@ Two experiments in making fonts draw animated scenes. Download the repository an
 
 ![FreeType rendering of Winter Wonderland](assets/winter.gif)
 
-Save [winter.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/winter.html) as an HTML file and open it locally to compare a FreeType reference GIF with live HTML text rendered using [WinterSignal.ttf](WinterSignal.ttf). The font and GIF are embedded in this single file. The live scene works independently of the GIF. If the scene shows letters or the test squares contain literal P characters, check that your browser allows custom fonts. Try Windows Chromium at 100% zoom and 100% display scaling first.
+Save [winter.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/winter.html) as an HTML file and open it locally to compare a FreeType reference GIF with live HTML text rendered using [WinterWonderland.ttf](WinterWonderland.ttf). The font and GIF are embedded in this single file. The live scene works independently of the GIF. If the scene shows letters or the test squares contain literal P characters, check that your browser allows custom fonts. Try Windows Chromium at 100% zoom and 100% display scaling first.
 
 The tree, sky and gifts are static glyphs. CSS changes only the snow text's font size, stepping from 112 to 143 px over 3.2 seconds. Each snow glyph reads the size with MPPEM, calculates the fall and wrap of each flake, and places its points with SCFS. The browser version splits the field into 16 columns and three rows so it can use untransformed text with small glyph bounds. The reference uses one full-height snow glyph, so the wrap points differ.
 
@@ -18,7 +18,7 @@ The P glyph is a control. Its outline puts a bar at the bottom of a square. Its 
 
 In the Windows Chromium 152 preview at device pixel ratio 1, the bars moved to the top. From 112 to 120 px a slow flake fell 32 pixels and a fast one wrapped by 64 pixels. This is a result for that renderer. Other browsers, zoom settings and screen densities may change the effective size, skip instructions or show ordinary scaling. The scene crops horizontally on narrow screens to preserve the pixel grid.
 
-After installing the dependencies below, run `.\.venv\Scripts\python.exe winter.py` to rebuild the font, GIF and standalone page from [winter.template.html](winter.template.html). The script checks every snow cell at all 32 sizes and compares the control glyph with hinting enabled and disabled.
+After installing the dependencies below, run `.venv/bin/python winter.py` (or `.\.venv\Scripts\python.exe winter.py` on Windows) to rebuild the font, GIF and standalone page from [winter.template.html](winter.template.html). The script checks every snow cell at all 32 sizes and compares the control glyph with hinting enabled and disabled.
 
 ## Phase Coast
 
@@ -28,18 +28,18 @@ A TrueType demo in the letter A. The font contains one scene and a program that 
 
 ## Run Directly in Python
 
-From this checkout with Python 3.13, Tk and uv installed, run
+From this checkout with Python 3.12+, Tk and `uv` (or `venv`/`pip`) installed, run
 
     uv venv
     uv pip install -r requirements.txt
-    .\.venv\Scripts\python.exe demo.py
+    .venv/bin/python demo.py        # Windows: .\.venv\Scripts\python.exe demo.py
 
 Space pauses or resumes playback. Esc closes the window. No system font installation is needed.
 
 To rebuild the font and verify the animation, run
 
-    .\.venv\Scripts\python.exe build.py
-    .\.venv\Scripts\python.exe demo.py --export
+    .venv/bin/python build.py
+    .venv/bin/python demo.py --export
 
 ## How the animation works
 
@@ -51,8 +51,7 @@ Export checks the centre wave against a sine calculation at every frame, verifie
 
 ### Phase Coast in the browser
 
-Open index.html directly in a modern browser. Keep assets/fonts.css alongside it in
-the assets folder. No server, JavaScript or font installation is required.
+Open [index.html](index.html) directly in a modern browser (supporting CSS `:has()` and trigonometric functions such as `sin()`/`cos()`/`tan()`/`atan2()`). Keep `assets/fonts.css` and `assets/icon.svg` alongside it in the `assets` folder. No server, JavaScript or font installation is required.
 
 CSS animates the SVG group's font size in 96 steps over 4.8 seconds. The child
 text reads its inherited size in em units and applies an inverse scale so the
@@ -65,4 +64,4 @@ zoom, transforms and display scaling can change or prevent bytecode execution.
 For guaranteed native instruction playback use the Python player.
 
 After rebuilding PhaseCoast.ttf, regenerate PhaseCoastWeb.ttf and the embedded
-font stylesheet with `.\.venv\Scripts\python.exe webfont.py`.
+font stylesheet with `.venv/bin/python webfont.py` (or `.\.venv\Scripts\python.exe webfont.py` on Windows).
