@@ -24,7 +24,7 @@ A TrueType demo in the letter A. The font contains one scene and a program that 
 
 ![FreeType output with a gradient and glow](assets/coast.gif)
 
-## Run in PowerShell
+## Run Directly in Python
 
 From this checkout with Python 3.13, Tk and uv installed, run
 
