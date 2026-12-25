@@ -241,12 +241,6 @@ m.maxStorage, m.maxStackElements, m.maxSizeOfInstructions = (
 fb.font["head"].flags |= 4
 path = root / "WinterSignal.ttf"
 fb.save(path)
-data = b64encode(path.read_bytes()).decode()
-(root / "assets/winter.css").write_text(
-    "@font-face{font-family:Winter;src:url(data:font/ttf;base64," + data + ")}"
-)
-
-
 face = ft.Face(str(path))
 flags = ft.FT_LOAD_NO_AUTOHINT | ft.FT_LOAD_PEDANTIC
 for size in [16, 24, 32, 48, 64, 96, 128]:
@@ -314,3 +308,10 @@ frames[0].save(
     loop=0,
 )
 print("32 frames and 7 probe sizes passed")
+
+# Package the actual font and the separate reference animation for offline use.
+page = (root / "winter.template.html").read_text(encoding="utf-8")
+for token, source in [("{{FONT}}", path), ("{{GIF}}", root / "assets/winter.gif")]:
+    assert page.count(token) == 1
+    page = page.replace(token, b64encode(source.read_bytes()).decode("ascii"))
+(root / "winter.html").write_text(page, encoding="utf-8")

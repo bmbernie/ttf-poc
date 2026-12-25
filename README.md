@@ -6,7 +6,7 @@ Two experiments in making fonts draw animated scenes. Download the repository an
 
 ![FreeType rendering of Winter Signal](assets/winter.gif)
 
-Open [winter.html](winter.html) to compare a FreeType reference GIF with live HTML text rendered using [WinterSignal.ttf](WinterSignal.ttf). The live scene works independently of the GIF. Try Windows Chromium at 100% zoom and 100% display scaling first.
+Save [winter.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/winter.html) as an HTML file and open it locally to compare a FreeType reference GIF with live HTML text rendered using [WinterSignal.ttf](WinterSignal.ttf). The font and GIF are embedded in this single file. The live scene works independently of the GIF. If the scene shows letters or the test squares contain literal P characters, check that your browser allows custom fonts. Try Windows Chromium at 100% zoom and 100% display scaling first.
 
 The tree, sky and gifts are static glyphs. CSS changes only the snow text's font size, stepping from 112 to 143 px over 3.2 seconds. Each snow glyph reads the size with MPPEM, calculates the fall and wrap of each flake, and places its points with SCFS. The browser version splits the field into 16 columns and three rows so it can use untransformed text with small glyph bounds. The reference uses one full-height snow glyph, so the wrap points differ.
 
@@ -16,7 +16,7 @@ The P glyph is a control. Its outline puts a bar at the bottom of a square. Its 
 
 In the Windows Chromium 152 preview at device pixel ratio 1, the bars moved to the top. From 112 to 120 px a slow flake fell 32 pixels and a fast one wrapped by 64 pixels. This is a result for that renderer. Other browsers, zoom settings and screen densities may change the effective size, skip instructions or show ordinary scaling. The scene crops horizontally on narrow screens to preserve the pixel grid.
 
-After installing the dependencies below, run `.\.venv\Scripts\python.exe winter.py` to rebuild the font, embedded CSS and GIF. The script checks every snow cell at all 32 sizes and compares the control glyph with hinting enabled and disabled.
+After installing the dependencies below, run `.\.venv\Scripts\python.exe winter.py` to rebuild the font, GIF and standalone page from [winter.template.html](winter.template.html). The script checks every snow cell at all 32 sizes and compares the control glyph with hinting enabled and disabled.
 
 ## Phase Coast
 

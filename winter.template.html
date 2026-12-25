@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Winter Signal · TrueType experiment</title>
+
+<style>
+@font-face{font-family:Winter;src:url("data:font/ttf;base64,{{FONT}}") format("truetype");font-display:block}
+*{box-sizing:border-box}
+body{background:#041426;color:#fff3cb;font:16px/1.5 system-ui;margin:0}
+main{width:min(92%,800px);margin:32px auto}
+h1{font:italic bold clamp(36px,7vw,64px) Georgia;margin:0}
+h2{font:600 20px system-ui;margin:28px 0 8px}
+p{color:#bad4de;margin:8px 0 18px}
+img,.scene{display:block;width:100%;border-radius:12px}
+.scene{background:#081d36;position:relative;height:450px;overflow:hidden}
+.scene span{position:absolute;bottom:0;left:calc(50% - 400px);font:128px/1 Winter}
+.scene .snow{bottom:var(--y);left:calc(50% - 375px + var(--x));color:#defcff;font-size:112px;animation:fall 3.2s steps(32,end) infinite;text-rendering:optimizeLegibility}
+@keyframes fall{to{font-size:144px}}
+.test{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:8px 0}
+.test span{display:block;font:1em/1 Winter;background:#174058;color:#ffca59;width:1em;height:1em}
+.test span:nth-child(1){font-size:12px}
+.test span:nth-child(2){font-size:16px}
+.test span:nth-child(3){font-size:24px}
+.test span:nth-child(4){font-size:32px}
+.test span:nth-child(5){font-size:48px}
+.test span:nth-child(6){font-size:64px}
+small{color:#80dbca}
+</style>
+<main>
+<h1>Winter Signal</h1>
+<p>A Christmas card drawn with TrueType glyphs.</p>
+<small>REFERENCE · FREETYPE RENDER</small>
+<img src="data:image/gif;base64,{{GIF}}" alt="Snow falling over a decorated fir tree and presents under a full moon">
+<h2>Native CSS experiment</h2>
+<p>CSS cycles the snow glyphs through 112–143 px. Watch for falling flakes.</p>
+<div class="scene" aria-label="Live font test">
+<span style="color:#145165">F</span><span style="color:#098875">T</span>
+<span style="color:#19bc90">B</span><span style="color:#ff5062">R</span>
+<span style="color:#ffca59">G</span><span style="color:#fff3cb">W</span>
+<span class="snow" style="--x:0px;--y:294px">&#97;</span>
+<span class="snow" style="--x:50px;--y:294px">&#98;</span>
+<span class="snow" style="--x:100px;--y:294px">&#99;</span>
+<span class="snow" style="--x:150px;--y:294px">&#100;</span>
+<span class="snow" style="--x:200px;--y:294px">&#101;</span>
+<span class="snow" style="--x:250px;--y:294px">&#102;</span>
+<span class="snow" style="--x:300px;--y:294px">&#103;</span>
+<span class="snow" style="--x:350px;--y:294px">&#104;</span>
+<span class="snow" style="--x:400px;--y:294px">&#105;</span>
+<span class="snow" style="--x:450px;--y:294px">&#106;</span>
+<span class="snow" style="--x:500px;--y:294px">&#107;</span>
+<span class="snow" style="--x:550px;--y:294px">&#108;</span>
+<span class="snow" style="--x:600px;--y:294px">&#109;</span>
+<span class="snow" style="--x:650px;--y:294px">&#110;</span>
+<span class="snow" style="--x:700px;--y:294px">&#111;</span>
+<span class="snow" style="--x:750px;--y:294px">&#112;</span>
+<span class="snow" style="--x:0px;--y:166px">&#113;</span>
+<span class="snow" style="--x:50px;--y:166px">&#114;</span>
+<span class="snow" style="--x:100px;--y:166px">&#115;</span>
+<span class="snow" style="--x:150px;--y:166px">&#116;</span>
+<span class="snow" style="--x:200px;--y:166px">&#117;</span>
+<span class="snow" style="--x:250px;--y:166px">&#118;</span>
+<span class="snow" style="--x:300px;--y:166px">&#119;</span>
+<span class="snow" style="--x:350px;--y:166px">&#120;</span>
+<span class="snow" style="--x:400px;--y:166px">&#121;</span>
+<span class="snow" style="--x:450px;--y:166px">&#122;</span>
+<span class="snow" style="--x:500px;--y:166px">&#48;</span>
+<span class="snow" style="--x:550px;--y:166px">&#49;</span>
+<span class="snow" style="--x:600px;--y:166px">&#50;</span>
+<span class="snow" style="--x:650px;--y:166px">&#51;</span>
+<span class="snow" style="--x:700px;--y:166px">&#52;</span>
+<span class="snow" style="--x:750px;--y:166px">&#53;</span>
+<span class="snow" style="--x:0px;--y:38px">&#54;</span>
+<span class="snow" style="--x:50px;--y:38px">&#55;</span>
+<span class="snow" style="--x:100px;--y:38px">&#56;</span>
+<span class="snow" style="--x:150px;--y:38px">&#57;</span>
+<span class="snow" style="--x:200px;--y:38px">&#33;</span>
+<span class="snow" style="--x:250px;--y:38px">&#35;</span>
+<span class="snow" style="--x:300px;--y:38px">&#36;</span>
+<span class="snow" style="--x:350px;--y:38px">&#37;</span>
+<span class="snow" style="--x:400px;--y:38px">&#38;</span>
+<span class="snow" style="--x:450px;--y:38px">&#40;</span>
+<span class="snow" style="--x:500px;--y:38px">&#41;</span>
+<span class="snow" style="--x:550px;--y:38px">&#42;</span>
+<span class="snow" style="--x:600px;--y:38px">&#43;</span>
+<span class="snow" style="--x:650px;--y:38px">&#44;</span>
+<span class="snow" style="--x:700px;--y:38px">&#45;</span>
+<span class="snow" style="--x:750px;--y:38px">&#46;</span>
+</div>
+<h2>Does the browser run the instructions?</h2>
+<p>If you see letters, the browser didn’t load the embedded font. Check that custom fonts are enabled. The P glyph starts with a gold bar at the bottom. Its bytecode moves the bar to the top. Each row tests 12, 16, 24, 32, 48 and 64 px without transforms.</p>
+<small>DEFAULT</small>
+<div class="test"><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span></div>
+<small>OPTIMIZE LEGIBILITY</small>
+<div class="test" style="text-rendering:optimizeLegibility"><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span></div>
+<small>OPTIMIZE SPEED</small>
+<div class="test" style="text-rendering:optimizeSpeed"><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span></div>
+</main>
+</html>
