@@ -2,13 +2,15 @@
 
 Two experiments in making fonts draw animated scenes. Download the repository and open the HTML files locally. No JavaScript, server or font installation is required.
 
-## Winter Signal
+## Winter Wonderland
 
-![FreeType rendering of Winter Signal](assets/winter.gif)
+![FreeType rendering of Winter Wonderland](assets/winter.gif)
 
 Save [winter.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/winter.html) as an HTML file and open it locally to compare a FreeType reference GIF with live HTML text rendered using [WinterSignal.ttf](WinterSignal.ttf). The font and GIF are embedded in this single file. The live scene works independently of the GIF. If the scene shows letters or the test squares contain literal P characters, check that your browser allows custom fonts. Try Windows Chromium at 100% zoom and 100% display scaling first.
 
 The tree, sky and gifts are static glyphs. CSS changes only the snow text's font size, stepping from 112 to 143 px over 3.2 seconds. Each snow glyph reads the size with MPPEM, calculates the fall and wrap of each flake, and places its points with SCFS. The browser version splits the field into 16 columns and three rows so it can use untransformed text with small glyph bounds. The reference uses one full-height snow glyph, so the wrap points differ.
+
+The title uses [Berkshire Swash](assets/BerkshireSwash-Regular.ttf) by Brian J. Bonislawsky, embedded under the [SIL Open Font License](assets/BerkshireSwash-OFL.txt).
 
 ### Checking native hinting
 

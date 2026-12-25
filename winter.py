@@ -1,4 +1,4 @@
-"""Winter Signal. Each colour is a glyph, laid over the same origin."""
+"""Winter Wonderland. Each colour is a glyph, laid over the same origin."""
 
 import os
 from pathlib import Path
@@ -16,14 +16,16 @@ from PIL import Image, ImageFilter
 root = Path(__file__).resolve().parent
 rng = Random(2026)
 glyphs = {".notdef": TTGlyphPen(None).glyph()}
+sky = "#082e30"
 colors = dict(
-    F="#145165",
-    T="#098875",
-    B="#19bc90",
-    R="#ff5062",
-    G="#ffca59",
-    W="#fff3cb",
-    S="#defcff",
+    F="#15534a",
+    T="#0c603d",
+    B="#21975a",
+    L="#ffed9a",
+    R="#ee2440",
+    G="#ffc44d",
+    W="#fff6da",
+    S="#fffdf4",
 )
 
 
@@ -116,6 +118,15 @@ for layer in "TB":
         )
     finish(layer)
 
+# Four scalloped strands of warm lights on the tree.
+begin()
+for row in range(4):
+    width = 35 + row * 23
+    for j in range(-width, width + 1, 8):
+        h = 146 + 49 * row + 12 * cos(j * 2 / width)
+        star(400 + j, h, 2, 4, 1)
+finish("L")
+
 presents = [
     (273, 359, 59, 43),
     (342, 368, 43, 39),
@@ -126,8 +137,11 @@ for layer in "RG":
     begin()
     for i, (x, y, w, h) in enumerate(presents):
         if (i % 2 == 0) == (layer == "R"):
-            box(x, y, w, h)
-            box(x - 4, y - 3, w + 8, 10)
+            # Leave a gap in the wrapping so the other glyph's ribbon shows through.
+            center = x + w // 2
+            for edge, width in [(x, center - 4 - x), (center + 4, x + w - center - 4)]:
+                box(edge, y, width, h)
+                box(edge - (4 if edge == x else 0), y - 3, width + 4, 10)
         else:
             box(x + w // 2 - 4, y - 3, 8, h + 3)
             for d in [-1, 1]:
@@ -222,11 +236,11 @@ fb.setupHorizontalMetrics(
 fb.setupHorizontalHeader(ascent=128, descent=0)
 fb.setupNameTable(
     dict(
-        familyName="Winter Signal",
+        familyName="Winter Wonderland",
         styleName="Regular",
-        fullName="Winter Signal",
-        psName="WinterSignal",
-        uniqueFontIdentifier="WinterSignal-1",
+        fullName="Winter Wonderland",
+        psName="WinterWonderland",
+        uniqueFontIdentifier="WinterWonderland-1",
     )
 )
 fb.setupOS2(sTypoAscender=128, sTypoDescender=0, usWinAscent=128, usWinDescent=0)
@@ -271,7 +285,7 @@ for frame in range(32):
 
 frames = []
 for i in range(32):
-    canvas = Image.new("RGB", (800, 450), "#081d36")
+    canvas = Image.new("RGB", (800, 450), sky)
     for k, color in colors.items():
         size = 144 + i if k == "S" else 128
         face.set_pixel_sizes(128, size)
@@ -281,7 +295,7 @@ for i in range(32):
             assert (
                 abs(
                     slot.outline.points[0][1]
-                    - ((384 - pen_y - i * 24 - 1) % 384 + 1 + 38 + pen_r) * size / 2
+                    - (384 - (pen_y + i * 24) % 384 + 38 + pen_r) * size / 2
                 )
                 <= 1
             )
@@ -291,7 +305,7 @@ for i in range(32):
         layer = Image.new("L", (800, round(450 * size / 128)))
         layer.paste(mask, (slot.bitmap_left, layer.height - slot.bitmap_top))
         layer = layer.resize(canvas.size)
-        if k in "GW":
+        if k in "LGW":
             canvas.paste(
                 color,
                 mask=layer.filter(ImageFilter.GaussianBlur(10)).point(
@@ -311,7 +325,18 @@ print("32 frames and 7 probe sizes passed")
 
 # Package the actual font and the separate reference animation for offline use.
 page = (root / "winter.template.html").read_text(encoding="utf-8")
-for token, source in [("{{FONT}}", path), ("{{GIF}}", root / "assets/winter.gif")]:
+# Share the palette between the reference render and live glyphs.
+for layer, color in dict(colors, sky=sky).items():
+    page = page.replace("{{" + layer + "}}", color)
+page = page.replace(
+    "{{LICENSE}}", (root / "assets/BerkshireSwash-OFL.txt").read_text(encoding="utf-8")
+)
+for token, source in [
+    ("{{FONT}}", path),
+    ("{{TITLE_FONT}}", root / "assets/BerkshireSwash-Regular.ttf"),
+    ("{{GIF}}", root / "assets/winter.gif"),
+]:
     assert page.count(token) == 1
     page = page.replace(token, b64encode(source.read_bytes()).decode("ascii"))
+assert "{{" not in page
 (root / "winter.html").write_text(page, encoding="utf-8")

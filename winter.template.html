@@ -1,43 +1,139 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Winter Signal · TrueType experiment</title>
-
+<title>Winter Wonderland</title>
 <style>
 @font-face{font-family:Winter;src:url("data:font/ttf;base64,{{FONT}}") format("truetype");font-display:block}
+/* {{LICENSE}} */
+@font-face{font-family:Swash;src:url("data:font/ttf;base64,{{TITLE_FONT}}") format("truetype");font-display:swap}
 *{box-sizing:border-box}
-body{background:#041426;color:#fff3cb;font:16px/1.5 system-ui;margin:0}
-main{width:min(92%,800px);margin:32px auto}
-h1{font:italic bold clamp(36px,7vw,64px) Georgia;margin:0}
-h2{font:600 20px system-ui;margin:28px 0 8px}
-p{color:#bad4de;margin:8px 0 18px}
-img,.scene{display:block;width:100%;border-radius:12px}
-.scene{background:#081d36;position:relative;height:450px;overflow:hidden}
+:root{--cream:#fff4d5;--gold:#ffdc8c;--line:#dfb568}
+body{
+  position:relative;margin:0;color:var(--cream);font:16px/1.55 system-ui,sans-serif;
+  background:radial-gradient(ellipse 86% 1100px at 50% 6%,#ac1b33 0%,#831126 45%,#51091b 100%);
+}
+body::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 288 250'%3E%3Cg fill='%23ffda85' opacity='.33'%3E%3Cpath d='M32 44l1.5 6 5 1.5-5 1.5-1.5 6-1.5-6-5-1.5 5-1.5zM214 174l1 5 4 1-4 1-1 5-1-5-4-1 4-1z'/%3E%3Ccircle cx='170' cy='98' r='1.6'/%3E%3Ccircle cx='92' cy='17' r='1'/%3E%3Ccircle cx='261' cy='46' r='1.8'/%3E%3Ccircle cx='60' cy='210' r='2'/%3E%3Ccircle cx='104' cy='144' r='1.2'/%3E%3Ccircle cx='182' cy='237' r='1'/%3E%3C/g%3E%3C/svg%3E");
+  background-size:288px 250px;
+}
+main{position:relative;width:min(91%,820px);margin:auto;padding:26px 0 58px}
+header{text-align:center;margin-bottom:26px}
+h1,h2{font:400 38px/1.15 Swash,Georgia,serif;margin:0}
+h1{
+  font-size:clamp(34px,9.7vw,86px);letter-spacing:-.022em;
+  text-shadow:0 2px #dda750,0 5px #640a19,0 7px 15px #41000d66;
+}
+header p{font:italic clamp(17px,2.6vw,23px)/1.4 Georgia,serif;text-wrap:balance;margin:12px 0 0}
+.sprig{width:200px;display:block;margin:0 auto 2px}
+.trimmings{position:absolute;top:0;width:clamp(95px,calc(50% - 425px),228px);height:auto;pointer-events:none}
+.left{left:1.5%}
+.right{right:1.5%;transform:scaleX(-1)}
+.frame{
+  border:1px solid #ffe0a0;padding:9px;border-radius:20px;
+  background:linear-gradient(145deg,#fff3bc,#c78d39 28%,#ffe6a5 52%,#b97c25 78%,#ffe9a8);
+  box-shadow:0 14px 32px #33030e60,inset 0 0 0 3px #81172b,inset 0 0 0 4px #ffeda7,inset 0 0 0 8px #741324;
+}
+.frame img,.scene{display:block;width:100%;border-radius:10px}
+figure{margin:0}
+figcaption,small{font:600 11px/1.5 system-ui,sans-serif;letter-spacing:.16em;color:var(--gold);text-transform:uppercase}
+figcaption{margin:16px auto 0;text-align:center}
+figcaption::before,figcaption::after{content:"✦";margin:0 12px}
+section{text-align:center;margin-top:42px}
+p{margin:8px auto 22px}
+.scene{background:{{sky}};position:relative;height:450px;overflow:hidden}
 .scene span{position:absolute;bottom:0;left:calc(50% - 400px);font:128px/1 Winter}
-.scene .snow{bottom:var(--y);left:calc(50% - 375px + var(--x));color:#defcff;font-size:112px;animation:fall 3.2s steps(32,end) infinite;text-rendering:optimizeLegibility}
+.scene .snow{bottom:var(--y);left:calc(50% - 375px + var(--x));color:{{S}};font-size:112px;animation:fall 3.2s steps(32,end) infinite;text-rendering:optimizeLegibility}
 @keyframes fall{to{font-size:144px}}
-.test{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:8px 0}
-.test span{display:block;font:1em/1 Winter;background:#174058;color:#ffca59;width:1em;height:1em}
+.checks{margin:42px auto 0;max-width:680px;border-top:1px solid #eab76488;padding-top:32px}
+.checks h2{font-size:30px}
+.test{display:flex;align-items:end;justify-content:center;gap:8px;flex-wrap:wrap;margin:10px 0 22px}
+.test span{display:block;font:1em/1 Winter;background:{{sky}};color:{{G}};width:1em;height:1em}
 .test span:nth-child(1){font-size:12px}
 .test span:nth-child(2){font-size:16px}
 .test span:nth-child(3){font-size:24px}
 .test span:nth-child(4){font-size:32px}
 .test span:nth-child(5){font-size:48px}
 .test span:nth-child(6){font-size:64px}
-small{color:#80dbca}
+@media(max-width:1080px){.trimmings{display:none}}
+@media(max-width:540px){
+  main{padding-top:20px}
+  .sprig{width:150px}
+  h1{font-size:15vw;line-height:1.02}
+  header p{max-width:290px}
+  header{margin-bottom:20px}
+  h2{font-size:32px}
+  .checks h2{font-size:26px}
+}
 </style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+<defs>
+  <radialGradient id="pine" cx=".3" cy=".25" r=".8">
+    <stop stop-color="#328c62"/><stop offset=".65" stop-color="#07503d"/><stop offset="1" stop-color="#032f27"/>
+  </radialGradient>
+  <radialGradient id="ruby" cx=".28" cy=".24" r=".8">
+    <stop stop-color="#ff7160"/><stop offset=".6" stop-color="#da1528"/><stop offset="1" stop-color="#760a1c"/>
+  </radialGradient>
+  <path id="ray" d="M0-26V0M-6-22L0-16 6-22M-7-14L0-7 7-14" fill="none" stroke="#ffe099" stroke-width="1.7" stroke-linecap="round"/>
+  <g id="crystal">
+    <use href="#ray"/><use href="#ray" transform="rotate(60)"/><use href="#ray" transform="rotate(120)"/>
+    <use href="#ray" transform="rotate(180)"/><use href="#ray" transform="rotate(240)"/><use href="#ray" transform="rotate(300)"/>
+  </g>
+  <g id="hang">
+    <path d="M65 0V136M154 0V59M119 0V296" stroke="#e5bb6c" stroke-width="1.5"/>
+    <g transform="translate(65 178)">
+      <circle r="42" fill="url(#pine)" stroke="#e5bb6c" stroke-width="1.5"/>
+      <rect x="-10" y="-49" width="20" height="10" rx="2" fill="#fcd482"/>
+      <use href="#crystal"/>
+      <path d="M-31-15Q-25-27-15-30" fill="none" stroke="#fff8df" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+    </g>
+    <g transform="translate(154 86)">
+      <circle r="28" fill="url(#ruby)" stroke="#ffd588" stroke-width="1.5"/>
+      <rect x="-7" y="-33" width="14" height="7" rx="2" fill="#ffd588"/>
+      <path d="M-27-7Q0 5 27-7M-27 6Q0 18 27 6" fill="none" stroke="#ffde90" stroke-width="3"/>
+      <path d="M-18-13L-13-18" stroke="#fff6d3" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <path fill="#ffda86" d="M119 270l6 22 17 6-17 5-6 23-6-23-17-5 17-6z"/>
+    <use href="#crystal" transform="translate(53 397) scale(.68)" opacity=".7"/>
+    <use href="#crystal" transform="translate(153 565) scale(.92)" opacity=".5"/>
+  </g>
+  <g id="leaf">
+    <path d="M-6 0Q-18-3-20-15Q-30-7-46-15Q-37-2-42 5Q-27 2-23 13Q-19 5-6 6Z" fill="#19794b" stroke="#ffda85"/>
+    <path d="M-5 4L-37-9M-48 1H-92" stroke="#ffd784" stroke-width="1.3"/>
+    <path d="M-95-2L-91 1-95 4-99 1Z" fill="#ffd784"/>
+  </g>
+</defs>
+</svg>
+<svg class="trimmings left" aria-hidden="true" viewBox="0 0 200 620"><use href="#hang"/></svg>
+<svg class="trimmings right" aria-hidden="true" viewBox="0 0 200 620"><use href="#hang"/></svg>
 <main>
-<h1>Winter Signal</h1>
-<p>A Christmas card drawn with TrueType glyphs.</p>
-<small>REFERENCE · FREETYPE RENDER</small>
-<img src="data:image/gif;base64,{{GIF}}" alt="Snow falling over a decorated fir tree and presents under a full moon">
+<header>
+<svg class="sprig" aria-hidden="true" viewBox="-100 -18 200 38">
+  <use href="#leaf"/><use href="#leaf" transform="scale(-1 1)"/>
+  <g fill="url(#ruby)" stroke="#ffc474"><circle cy="-5" r="6"/><circle cx="-6" cy="6" r="6"/><circle cx="6" cy="6" r="6"/></g>
+</svg>
+<h1>Winter Wonderland</h1>
+<p>A magical Christmas card drawn with TrueType glyphs.</p>
+</header>
+<figure>
+<div class="frame">
+<img src="data:image/gif;base64,{{GIF}}" width="800" height="450" style="height:auto" alt="Snow falling over a decorated fir tree and presents under a full moon">
+</div>
+<figcaption>FreeType reference</figcaption>
+</figure>
+<section>
 <h2>Native CSS experiment</h2>
-<p>CSS cycles the snow glyphs through 112–143 px. Watch for falling flakes.</p>
-<div class="scene" aria-label="Live font test">
-<span style="color:#145165">F</span><span style="color:#098875">T</span>
-<span style="color:#19bc90">B</span><span style="color:#ff5062">R</span>
-<span style="color:#ffca59">G</span><span style="color:#fff3cb">W</span>
+<p>CSS cycles the snow glyphs through 112–143 px. Watch for falling flakes.</p>
+<div class="frame">
+<div class="scene" role="img" aria-label="Live TrueType Christmas card">
+<span style="color:{{F}}">F</span><span style="color:{{T}}">T</span>
+<span style="color:{{B}}">B</span><span style="color:{{L}}">L</span>
+<span style="color:{{R}}">R</span><span style="color:{{G}}">G</span>
+<span style="color:{{W}}">W</span>
 <span class="snow" style="--x:0px;--y:294px">&#97;</span>
 <span class="snow" style="--x:50px;--y:294px">&#98;</span>
 <span class="snow" style="--x:100px;--y:294px">&#99;</span>
@@ -87,6 +183,9 @@ small{color:#80dbca}
 <span class="snow" style="--x:700px;--y:38px">&#45;</span>
 <span class="snow" style="--x:750px;--y:38px">&#46;</span>
 </div>
+</div>
+</section>
+<section class="checks">
 <h2>Does the browser run the instructions?</h2>
 <p>If you see letters, the browser didn’t load the embedded font. Check that custom fonts are enabled. The P glyph starts with a gold bar at the bottom. Its bytecode moves the bar to the top. Each row tests 12, 16, 24, 32, 48 and 64 px without transforms.</p>
 <small>DEFAULT</small>
@@ -95,5 +194,7 @@ small{color:#80dbca}
 <div class="test" style="text-rendering:optimizeLegibility"><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span></div>
 <small>OPTIMIZE SPEED</small>
 <div class="test" style="text-rendering:optimizeSpeed"><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span><span>P</span></div>
+</section>
 </main>
+</body>
 </html>
