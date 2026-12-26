@@ -323,8 +323,9 @@ class TestDoomTypeRegressions(unittest.TestCase):
         self.assertEqual(hashlib.sha256(raw).hexdigest(), expected)
         font = TTFont(io.BytesIO(raw))
         cmap = font.getBestCmap()
-        m_glyph = font["glyf"][cmap[ord("M")]]
-        self.assertEqual(len(m_glyph.coordinates), 2)
+        for ch in "MRT":
+            self.assertEqual(len(font["glyf"][cmap[ord(ch)]].coordinates), 2, ch)
+        self.assertLessEqual(len(font.getTableData("prep")), 16)
         hhea = font["hhea"]
         self.assertTrue(-32768 <= hhea.minRightSideBearing <= 32767)
         self.assertTrue(-32768 <= hhea.xMaxExtent <= 32767)

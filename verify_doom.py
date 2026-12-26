@@ -88,13 +88,18 @@ def main():
         check_column(start, step, dy, 200)
         check_span(start, step, 320)
 
-    # Exercise no-wrap fast paths, 1-pixel tails, exact wrap boundaries, and y->x carry wrap.
-    for count in (1, 15, 16, 17, 31, 33, 199, 200):
+    # Exercise no-wrap fast paths (including all 4 signed dx/dy quadrants),
+    # 1-pixel tails, exact wrap boundaries, and y->x carry wrap.
+    for count in (1, 15, 16, 17, 19, 20, 21, 31, 33, 199, 200):
         check_column(0, 65536, 0, count)
-        check_column((1 << 23) - 16 * 4096, 4096, 0, count)
+        check_column((1 << 23) - 20 * 4096, 4096, 0, count)
         check_column((1 << 23) - 1, (1 << 23) - 1, -5, count)
     for count in (1, 15, 16, 17, 31, 33, 319, 320):
         check_span(0x00100020, 0x01000200, count)
+        check_span(0x80008000, ((-300 << 16) + 500) & 0xFFFFFFFF, count)
+        check_span(0x80008000, ((300 << 16) - 500) & 0xFFFFFFFF, count)
+        check_span(0x80008000, ((-300 << 16) - 500) & 0xFFFFFFFF, count)
+        check_span(0x80008000, 0x00008000, count)
         check_span(0xFFFFF800, 0x00000100, count)
         check_span(0xFFFFFFFF, 0xFFFFFFFF, count)
     print("133120 random + boundary column and span texture coordinates passed.")

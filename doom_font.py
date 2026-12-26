@@ -49,28 +49,27 @@ def glyph(points, body, inputs):
     return g
 
 
-# At 64 ppem each design unit is four 26.6 units. The VM reads the RNG,
-# thinker and sine tables directly from unhinted coordinates with GC[1],
-# packing two entries per outline point (x and y) to halve point counts.
-def random_glyph(table):
-    half = len(table) // 2
-    assert len(table) == 256 and half == 128
+# R, T, and M are all 2-point glyphs: rndtable[256] and states[967] are
+# loaded once into Storage by FDEF 24 (called from a 9-byte prep guard),
+# avoiding per-call outline point loading and CVT rescaling overhead.
+_R_BASE = 26
+_T_BASE = _R_BASE + 256  # 282..1248
+
+
+def random_glyph():
     return glyph(
-        [(table[i], table[i + half]) for i in range(half)],
+        [(0, 0), (1, 0)],
         [
             "PUSH[] 1 ADD[] PUSH[] 0 MAX[] DUP[] PUSH[] 256 GTEQ[] IF[] POP[] PUSH[] 0 EIF[]",
-            "DUP[] DUP[] PUSH[] 128 GTEQ[] IF[] PUSH[] 128 SUB[] SVTCA[0] ELSE[] SVTCA[1] EIF[]",
-            "GC[1] PUSH[] 256 DIV[] SVTCA[1] PUSH[] 0 SWAP[] SCFS[]",
+            f"DUP[] PUSH[] {_R_BASE} ADD[] RS[] SVTCA[1] PUSH[] 0 SWAP[] SCFS[]",
             "SVTCA[0] PUSH[] 0 SWAP[] SCFS[]",
         ],
         1,
     )
 
 
-def thinker_glyph():
+def thinker_edges():
     # The ordering of the state enum and states[] in info.c is significant.
-    # Two outgoing edges are packed per point (x for 0..483, y for 484..966).
-    # The timer is an input because actions and skill settings can change it.
     header = (SOURCE / "info.h").read_text()
     names = [
         "S_NULL",
@@ -82,22 +81,19 @@ def thinker_glyph():
     )
     rows = info.strip().splitlines()
     assert len(ids) == len(rows) == 967
-    edges = [ids[line.split(",")[4]] for line in rows]
-    half = (len(edges) + 1) // 2
-    pts = [
-        (edges[i], edges[i + half] if i + half < len(edges) else 0)
-        for i in range(half)
-    ]
+    return [ids[line.split(",")[4]] for line in rows]
+
+
+def thinker_glyph(num_states):
+    # The timer is an input because actions and skill settings can change it.
     return glyph(
-        pts,
+        [(0, 0), (1, 0)],
         [
             # t < 0 stays dormant. 0 follows an immediate edge. 1 expires now.
             "DUP[] PUSH[] 0 GT[] IF[] PUSH[] 1 SUB[] EIF[]",
             "SVTCA[0] PUSH[] 0 SWAP[] DUP[] PUSH[] 0 SWAP[] WS[] SCFS[]",
             "PUSH[] 0 RS[] PUSH[] 0 EQ[] IF[]",
-            f"PUSH[] 0 MAX[] PUSH[] {len(edges) - 1} MIN[]",
-            f"DUP[] PUSH[] {half} GTEQ[] IF[] PUSH[] {half} SUB[] SVTCA[0] ELSE[] SVTCA[1] EIF[]",
-            "GC[1] PUSH[] 256 DIV[]",
+            f"PUSH[] 0 MAX[] PUSH[] {num_states - 1} MIN[] PUSH[] {_T_BASE} ADD[] RS[]",
             "ELSE[] POP[] PUSH[] -1 EIF[] SVTCA[1] PUSH[] 0 SWAP[] SCFS[]",
         ],
         2,
@@ -157,7 +153,7 @@ def _poly_exceptions(sine):
 
 
 def _emit_const(slot, v):
-    # S[17] = 131072 -> MUL(hi, S[17]) == hi * 2048.
+    # S[25] = 131072 -> MUL(hi, S[25]) == hi * 2048.
     if v == Q26:
         return f"PUSH[] {slot} 7 RS[] DUP[] ADD[] DUP[] ADD[] DUP[] ADD[] WS[]"
     if -32768 <= v <= 32767:
@@ -167,8 +163,8 @@ def _emit_const(slot, v):
         hi += 1
         lo -= 2048
     if lo == 0:
-        return f"PUSH[] {slot} {hi} 17 RS[] MUL[] WS[]"
-    return f"PUSH[] {slot} {hi} 17 RS[] MUL[] PUSH[] {lo} ADD[] WS[]"
+        return f"PUSH[] {slot} {hi} 25 RS[] MUL[] WS[]"
+    return f"PUSH[] {slot} {hi} 25 RS[] MUL[] PUSH[] {lo} ADD[] WS[]"
 
 
 def thrust_glyph():
@@ -185,20 +181,21 @@ def thrust_glyph():
 
 
 # Storage layout:
-#   S[0..4]   = per-glyph cursor / step / scratch (S[2] = step in D, dx+1 in S, idx in M)
-#   S[5]      = 65536   (2^16: span wrap & DIV(x, S[5]) == x >> 10)
-#   S[6]      = 4194304 (2^22: DIV(frac, S[6]) == frac >> 16)
-#   S[7]      = 8388608 (2^23: column wrap period)
-#   S[8..11]  = Q26 sin Horner coefficients on [0, pi/4]
-#   S[12..16] = Q26 cos Horner coefficients on [0, pi/4]
-#   S[17]     = 131072  (2^17: constant builder multiplier)
-#   S[18..20] = 16*step (D) / 16*dx, 16*dy, chunk counter (S)
-PREP = [
-    "PUSH[] 256 16384 MUL[] DUP[] PUSH[] 5 SWAP[] WS[] DUP[] ADD[] PUSH[] 17 SWAP[] WS[]",
-    "PUSH[] 16384 16384 MUL[] DUP[] PUSH[] 6 SWAP[] WS[] DUP[] ADD[] PUSH[] 7 SWAP[] WS[]",
-    *(_emit_const(8 + i, v) for i, v in enumerate(_SIN_COEFFS)),
-    *(_emit_const(12 + i, v) for i, v in enumerate(_COS_COEFFS)),
-]
+#   S[0..4]      = per-glyph cursor / step / scratch (S[2]=step in D, dx+1 in S, idx in M)
+#   S[5]         = 65536   (2^16: span wrap & DIV(x, S[5]) == x >> 10)
+#   S[6]         = 4194304 (2^22: DIV(frac, S[6]) == frac >> 16)
+#   S[7]         = 8388608 (2^23: column wrap period)
+#   S[8..12]     = S signed dx''/dy', chunk stride (20*step in D; 16*dx''/16*dy' in S), scratch
+#   S[16..19]    = Q26 sin Horner coefficients on [0, pi/4]
+#   S[20..24]    = Q26 cos Horner coefficients on [0, pi/4]
+#   S[25]        = 131072  (2^17: constant builder multiplier)
+#   S[26..281]   = rndtable[256] (populated once by FDEF 24 via prep)
+#   S[282..1248] = states[967]   (populated once by FDEF 24 via prep)
+# Keep prep tiny (9 bytes) so SkipCode() never scans the initializer on repeat calls.
+PREP = ["PUSH[] 5 RS[] NOT[] IF[] PUSH[] 24 CALL[] EIF[]"]
+
+_D_UNROLL = 20  # 200 = 10 * 20 (zero 1-pixel tail calls on full columns)
+_S_UNROLL = 16
 
 
 def _col_chunk(n, wrap=True):
@@ -218,30 +215,46 @@ def _col_chunk(n, wrap=True):
 
 def _span_chunk(n, wrap=True):
     out = []
-    for k in range(n):
-        p_expr = "PUSH[] 0 RS[]" if k == 0 else f"PUSH[] {k} 0 RS[] ADD[]"
-        out.append(
-            f"{p_expr} PUSH[] 3 CINDEX[] PUSH[] 5 RS[] DIV[] PUSH[] 3 CINDEX[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]"
-        )
-        if wrap:
+    if not wrap:
+        # Signed S[8]=dx'', S[9]=dy' with alternating [x, y] / [y, x] stack:
+        # halves SWAPs and runs wrap-free across all 360 degrees of camera yaw.
+        for k in range(n):
+            p_expr = "PUSH[] 0 RS[]" if k == 0 else f"PUSH[] {k} 0 RS[] ADD[]"
+            if k % 2 == 0:
+                out.append(
+                    f"{p_expr} PUSH[] 3 CINDEX[] PUSH[] 5 RS[] DIV[] PUSH[] 3 CINDEX[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]"
+                )
+                out.append("PUSH[] 9 RS[] ADD[] SWAP[] PUSH[] 8 RS[] ADD[]")
+            else:
+                out.append(
+                    f"{p_expr} PUSH[] 2 CINDEX[] PUSH[] 5 RS[] DIV[] PUSH[] 4 CINDEX[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]"
+                )
+                out.append("PUSH[] 8 RS[] ADD[] SWAP[] PUSH[] 9 RS[] ADD[]")
+        if n % 2 == 1:
+            out.append("SWAP[]")
+    else:
+        for k in range(n):
+            p_expr = "PUSH[] 0 RS[]" if k == 0 else f"PUSH[] {k} 0 RS[] ADD[]"
+            out.append(
+                f"{p_expr} PUSH[] 3 CINDEX[] PUSH[] 5 RS[] DIV[] PUSH[] 3 CINDEX[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]"
+            )
             out.append(
                 "PUSH[] 4 RS[] ADD[] DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] SWAP[] PUSH[] 2 RS[] ADD[] ELSE[] SWAP[] PUSH[] 3 RS[] ADD[] EIF[]"
             )
             out.append(
                 "DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] EIF[] SWAP[]"
             )
-        else:
-            out.append("PUSH[] 4 RS[] ADD[] SWAP[] PUSH[] 3 RS[] ADD[] SWAP[]")
     out.append(f"PUSH[] 0 {n} 0 RS[] ADD[] WS[]")
     return out
 
 
 # Dispatch fast/slow paths and exception buckets via CALL (not IF/ELSE) so
 # FreeType's SkipCode() never linearly scans untaken instruction blocks.
-#   FDEF 0 / 2:   D 16-pixel dispatcher (FDEF 5 wrap / FDEF 6 no-wrap) / 1-pixel tail
+#   FDEF 0 / 2:   D 20-pixel dispatcher (FDEF 5 wrap / FDEF 6 no-wrap) / 1-pixel tail
 #   FDEF 1 / 3:   S 16-pixel dispatcher (FDEF 7 wrap / FDEF 8 no-wrap) / 1-pixel tail
 #   FDEF 4:       M exact finesine[idx] (FDEF 9 sin / FDEF 10 cos + FDEF 11..20 fixups)
-def build_fpgm(sine):
+#   FDEF 21..24:  One-time Storage initializers called from prep (constants, R, T)
+def build_fpgm(rng, edges, sine):
     st2 = "PUSH[] 2 CINDEX[] MUL[] PUSH[] 2048 DIV[] PUSH[] 2 CINDEX[] MUL[] PUSH[] 2048 DIV[]"
     buckets = [[] for _ in range(10)]
     for idx, diff in _poly_exceptions(sine):
@@ -254,9 +267,43 @@ def build_fpgm(sine):
                 f"PUSH[] 2 RS[] PUSH[] {ex_idx} EQ[] IF[] PUSH[] {diff * 4} ADD[] EIF[]"
             )
         bucket_fdefs.append("ENDF[]")
+
+    # Pack all 967 thinker edges as 1-byte codes: 0 -> S_NULL, c -> i + c - 128.
+    t_bytes = [0 if e == 0 else (e - i + 128) for i, e in enumerate(edges)]
+    assert all(0 <= b <= 255 for b in t_bytes)
+    t_padded = t_bytes + [0] * ((32 - len(t_bytes) % 32) % 32)
+
+    init_fdef = [
+        "PUSH[] 24 FDEF[]",
+        "PUSH[] 256 16384 MUL[] DUP[] PUSH[] 5 SWAP[] WS[] DUP[] ADD[] PUSH[] 25 SWAP[] WS[]",
+        "PUSH[] 16384 16384 MUL[] DUP[] PUSH[] 6 SWAP[] WS[] DUP[] ADD[] PUSH[] 7 SWAP[] WS[]",
+        *(_emit_const(16 + i, v) for i, v in enumerate(_SIN_COEFFS)),
+        *(_emit_const(20 + i, v) for i, v in enumerate(_COS_COEFFS)),
+        f"PUSH[] {_R_BASE}",
+    ]
+    for start in range(0, len(rng), 128):
+        chunk = rng[start : start + 128]
+        init_fdef.append(
+            "PUSH[] "
+            + " ".join(map(str, reversed(chunk)))
+            + f" {len(chunk) + 1} MINDEX[] PUSH[] {len(chunk) // 32} 21 LOOPCALL[]"
+        )
+    init_fdef.extend(["POP[]", "PUSH[] 0"])
+    for start in range(0, len(t_padded), 160):
+        chunk = t_padded[start : start + 160]
+        init_fdef.append(
+            "PUSH[] "
+            + " ".join(map(str, reversed(chunk)))
+            + f" {len(chunk) + 1} MINDEX[] PUSH[] {len(chunk) // 32} 22 LOOPCALL[]"
+        )
+    init_fdef.extend(["POP[]", "ENDF[]"])
+
     return [
-        "PUSH[] 0 FDEF[] DUP[] PUSH[] 18 RS[] ADD[] PUSH[] 7 RS[] LT[] PUSH[] 5 ADD[] CALL[] ENDF[]",
-        "PUSH[] 1 FDEF[] DUP[] PUSH[] 19 RS[] ADD[] PUSH[] 5 RS[] LT[] PUSH[] 3 CINDEX[] PUSH[] 18 RS[] ADD[] PUSH[] 5 RS[] LT[] AND[] PUSH[] 7 ADD[] CALL[] ENDF[]",
+        "PUSH[] 0 FDEF[] DUP[] PUSH[] 10 RS[] ADD[] PUSH[] 7 RS[] LT[] PUSH[] 5 ADD[] CALL[] ENDF[]",
+        "PUSH[] 1 FDEF[] "
+        "DUP[] PUSH[] 11 RS[] ADD[] DUP[] PUSH[] 0 GTEQ[] SWAP[] PUSH[] 5 RS[] LT[] AND[] "
+        "PUSH[] 3 CINDEX[] PUSH[] 10 RS[] ADD[] DUP[] PUSH[] 0 GTEQ[] SWAP[] PUSH[] 5 RS[] LT[] AND[] "
+        "AND[] PUSH[] 7 ADD[] CALL[] ENDF[]",
         "PUSH[] 2 FDEF[]",
         *_col_chunk(1, wrap=True),
         "ENDF[]",
@@ -274,28 +321,38 @@ def build_fpgm(sine):
         "PUSH[] 2 RS[] PUSH[] 5 RS[] DIV[] PUSH[] 11 ADD[] CALL[]",
         "ENDF[]",
         "PUSH[] 5 FDEF[]",
-        *_col_chunk(16, wrap=True),
+        *_col_chunk(_D_UNROLL, wrap=True),
         "ENDF[]",
         "PUSH[] 6 FDEF[]",
-        *_col_chunk(16, wrap=False),
+        *_col_chunk(_D_UNROLL, wrap=False),
         "ENDF[]",
         "PUSH[] 7 FDEF[]",
-        *_span_chunk(16, wrap=True),
+        *_span_chunk(_S_UNROLL, wrap=True),
         "ENDF[]",
         "PUSH[] 8 FDEF[]",
-        *_span_chunk(16, wrap=False),
+        *_span_chunk(_S_UNROLL, wrap=False),
         "ENDF[]",
         "PUSH[] 9 FDEF[]",
         "DUP[] ADD[] PUSH[] 1 ADD[]",
-        f"PUSH[] 11 RS[] {st2} PUSH[] 10 RS[] ADD[] {st2} PUSH[] 9 RS[] ADD[] {st2} PUSH[] 8 RS[] ADD[]",
+        f"PUSH[] 19 RS[] {st2} PUSH[] 18 RS[] ADD[] {st2} PUSH[] 17 RS[] ADD[] {st2} PUSH[] 16 RS[] ADD[]",
         "MUL[] PUSH[] 2048 DIV[]",
         "ENDF[]",
         "PUSH[] 10 FDEF[]",
         "DUP[] ADD[] PUSH[] 4095 SWAP[] SUB[]",
-        f"PUSH[] 16 RS[] {st2} PUSH[] 15 RS[] ADD[] {st2} PUSH[] 14 RS[] ADD[] {st2} PUSH[] 13 RS[] ADD[] {st2} PUSH[] 12 RS[] ADD[]",
+        f"PUSH[] 24 RS[] {st2} PUSH[] 23 RS[] ADD[] {st2} PUSH[] 22 RS[] ADD[] {st2} PUSH[] 21 RS[] ADD[] {st2} PUSH[] 20 RS[] ADD[]",
         "SWAP[] POP[]",
         "ENDF[]",
         *bucket_fdefs,
+        "PUSH[] 21 FDEF[]",
+        *["DUP[] ROLL[] WS[] PUSH[] 1 ADD[]"] * 32,
+        "ENDF[]",
+        "PUSH[] 22 FDEF[]",
+        *[
+            f"DUP[] PUSH[] {_T_BASE} ADD[] ROLL[] DUP[] IF[] PUSH[] 3 CINDEX[] ADD[] PUSH[] 128 SUB[] EIF[] WS[] PUSH[] 1 ADD[]"
+        ]
+        * 32,
+        "ENDF[]",
+        *init_fdef,
     ]
 
 
@@ -304,20 +361,21 @@ def column_glyph():
     # Reassemble 23-bit fixed-point words from 12 + 11 bits. Higher bits
     # cannot affect a repeating 128-texel column.
     join = "PUSH[] 4096 MUL[] PUSH[] 4096 MUL[] ADD[]"
+    step_mul = _D_UNROLL * 64
     return glyph(
         [(i, 0) for i in range(200)],
         [
             "PUSH[] 1 MAX[] PUSH[] 200 MIN[] PUSH[] 4 SWAP[] WS[]",
             "PUSH[] 4096 MUL[] PUSH[] 1 SWAP[] WS[]",
-            f"{join} DUP[] PUSH[] 2 SWAP[] WS[] PUSH[] 1024 MUL[] PUSH[] 18 SWAP[] WS[] {join}",
+            f"{join} DUP[] PUSH[] 2 SWAP[] WS[] PUSH[] {step_mul} MUL[] PUSH[] 10 SWAP[] WS[] {join}",
             "PUSH[] 2 RS[] PUSH[] 1 RS[] MUL[] ADD[]",
             # Positive and negative starting positions repeat every 2^23.
             "DUP[] PUSH[] 0 LT[] IF[] PUSH[] 7 RS[] PUSH[] 8192 MUL[] ADD[] EIF[]",
             "DUP[] PUSH[] 16384 DIV[] PUSH[] 32767 1 ADD[] DIV[] FLOOR[]",
             "PUSH[] 16384 MUL[] PUSH[] 32767 1 ADD[] MUL[] SUB[]",
             "SVTCA[0] PUSH[] 0 0 WS[]",
-            # q = count // 16 = DIV(count, 1024), rem = count - q * 16
-            "PUSH[] 4 RS[] DUP[] PUSH[] 1024 DIV[] DUP[] PUSH[] 1 SWAP[] WS[] PUSH[] 1024 MUL[] SUB[] PUSH[] 4 SWAP[] WS[]",
+            # q = count // 20 = DIV(count, 1280), rem = count - q * 20
+            f"PUSH[] 4 RS[] DUP[] PUSH[] {step_mul} DIV[] DUP[] PUSH[] 1 SWAP[] WS[] PUSH[] {step_mul} MUL[] SUB[] PUSH[] 4 SWAP[] WS[]",
             "PUSH[] 1 RS[] DUP[] IF[] PUSH[] 0 LOOPCALL[] ELSE[] POP[] EIF[]",
             "PUSH[] 4 RS[] DUP[] IF[] PUSH[] 2 LOOPCALL[] ELSE[] POP[] EIF[]",
             "POP[]",
@@ -327,17 +385,25 @@ def column_glyph():
 
 
 def span_glyph():
+    step_mul = _S_UNROLL * 64
     return glyph(
         [(i, 0) for i in range(320)],
         [
             "PUSH[] 1 MAX[] PUSH[] 320 MIN[] PUSH[] 1 SWAP[] WS[]",
-            "PUSH[] 16384 MUL[] ADD[] DUP[] PUSH[] 4 SWAP[] WS[] PUSH[] 1024 MUL[] PUSH[] 19 SWAP[] WS[]",
-            "PUSH[] 16384 MUL[] ADD[] DUP[] PUSH[] 3 SWAP[] WS[] DUP[] PUSH[] 1 ADD[] PUSH[] 2 SWAP[] WS[] PUSH[] 1024 MUL[] PUSH[] 18 SWAP[] WS[]",
-            "PUSH[] 16384 MUL[] ADD[] PUSH[] 20 SWAP[] WS[]",
-            "PUSH[] 16384 MUL[] ADD[] PUSH[] 20 RS[]",
+            # dy -> S[4] = unsigned dy, S[9] = signed dy', S[12] = carry_adj (1 if dy >= 32768)
+            "PUSH[] 16384 MUL[] ADD[] DUP[] PUSH[] 4 SWAP[] WS[]",
+            "DUP[] PUSH[] 32767 GT[] IF[] PUSH[] 5 RS[] SUB[] PUSH[] 12 1 WS[] ELSE[] PUSH[] 12 0 WS[] EIF[]",
+            f"DUP[] PUSH[] 9 SWAP[] WS[] PUSH[] {step_mul} MUL[] PUSH[] 11 SWAP[] WS[]",
+            # dx -> S[3] = dx, S[2] = dx + 1, S[8] = signed dx'' = ((dx + carry_adj) % 65536) signed
+            "PUSH[] 16384 MUL[] ADD[] DUP[] PUSH[] 3 SWAP[] WS[] DUP[] PUSH[] 1 ADD[] PUSH[] 2 SWAP[] WS[]",
+            "PUSH[] 12 RS[] ADD[] DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] EIF[]",
+            "DUP[] PUSH[] 32767 GT[] IF[] PUSH[] 5 RS[] SUB[] EIF[]",
+            f"DUP[] PUSH[] 8 SWAP[] WS[] PUSH[] {step_mul} MUL[] PUSH[] 10 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 12 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 12 RS[]",
             "SVTCA[0] PUSH[] 0 0 WS[]",
-            "PUSH[] 1 RS[] DUP[] PUSH[] 1024 DIV[] DUP[] PUSH[] 20 SWAP[] WS[] PUSH[] 1024 MUL[] SUB[] PUSH[] 1 SWAP[] WS[]",
-            "PUSH[] 20 RS[] DUP[] IF[] PUSH[] 1 LOOPCALL[] ELSE[] POP[] EIF[]",
+            f"PUSH[] 1 RS[] DUP[] PUSH[] {step_mul} DIV[] DUP[] PUSH[] 12 SWAP[] WS[] PUSH[] {step_mul} MUL[] SUB[] PUSH[] 1 SWAP[] WS[]",
+            "PUSH[] 12 RS[] DUP[] IF[] PUSH[] 1 LOOPCALL[] ELSE[] POP[] EIF[]",
             "PUSH[] 1 RS[] DUP[] IF[] PUSH[] 3 LOOPCALL[] ELSE[] POP[] EIF[]",
             "POP[] POP[]",
         ],
@@ -354,14 +420,15 @@ def numbers(path, field):
 def make_font(payload):
     rng = numbers("m_random.c", "rndtable[256]")
     sine = numbers("tables.c", "finesine[10240]")
-    assert len(rng) == 256 and len(sine) == 10240
+    edges = thinker_edges()
+    assert len(rng) == 256 and len(sine) == 10240 and len(edges) == 967
     glyphs = {
         ".notdef": TTGlyphPen(None).glyph(),
         "D": column_glyph(),
         "S": span_glyph(),
         "M": thrust_glyph(),
-        "R": random_glyph(rng),
-        "T": thinker_glyph(),
+        "R": random_glyph(),
+        "T": thinker_glyph(len(edges)),
     }
     fb = FontBuilder(1024, isTTF=True)
     fb.setupGlyphOrder(list(glyphs))
@@ -391,7 +458,7 @@ def make_font(payload):
     fb.font["name"].names = [r for r in fb.font["name"].names if r.platformID == 3]
     fb.setupGvar({k: [] for k in glyphs})
     f = fb.font
-    fpgm_prog = program(build_fpgm(sine))
+    fpgm_prog = program(build_fpgm(rng, edges, sine))
     prep_prog = program(PREP)
     f["fpgm"] = newTable("fpgm")
     f["fpgm"].program = fpgm_prog
@@ -402,7 +469,8 @@ def make_font(payload):
     gasp.gaspRange = {0xFFFF: 0x000F}
     f["gasp"] = gasp
     m = f["maxp"]
-    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 21, 96, 21
+    t_padded_len = len(edges) + (32 - len(edges) % 32) % 32
+    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = _T_BASE + t_padded_len, 200, 25
     m.maxSizeOfInstructions = max(
         len(fpgm_prog.getBytecode()),
         len(prep_prog.getBytecode()),
