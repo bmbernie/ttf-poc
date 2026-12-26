@@ -13,7 +13,16 @@ from time import monotonic
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
-from doom_live import EM, KEY_SENSOR, RELEASE_SENSOR, ROOT, WAD, Level
+from doom_live import (
+    COUNT_SENSOR,
+    EM,
+    KEY_SENSOR,
+    PHASE_SENSOR,
+    RELEASE_SENSOR,
+    ROOT,
+    WAD,
+    Level,
+)
 
 PAGE = ROOT / "doom-live.html"
 
@@ -24,7 +33,7 @@ def verify_font():
     # Only the empty keyboard timing elements may use SVG. All graphics
     # remain font outlines, and the input path must be entirely scriptless.
     without_sensors = page
-    for sensor in (KEY_SENSOR, RELEASE_SENSOR):
+    for sensor in (KEY_SENSOR, RELEASE_SENSOR, COUNT_SENSOR, PHASE_SENSOR):
         assert page.count(sensor.encode()) == 1
         without_sensors = without_sensors.replace(sensor.encode(), b"")
     assert not re.search(
@@ -71,7 +80,7 @@ def verify_font():
             assert read("\uf000", dirn=2 + delta, turn=1 + i) == (i + delta) % 120
     for op, delta in enumerate((0, 1, -1, -10)):
         for i in range(51):
-            assert read("\uf001", incr=1 + i + 51 * op) == min(50, max(0, i + delta))
+            assert read("\uf001", oper=1 + op, incr=1 + i) == min(50, max(0, i + delta))
 
     level = Level(WAD)
     sight = level.sight()
@@ -144,9 +153,9 @@ def verify_switches(page, start):
                     "chord",
                     "held",
                     "release",
-                    "saved",
+                    "releases",
                     "retired",
-                    "bridge",
+                    "ups",
                     "cmd",
                     "clock",
                     "wounds",
@@ -183,7 +192,15 @@ def verify_switches(page, start):
                     after["oldX"],
                     after["oldY"],
                 ), label
-            release("w" + last)
+            release(last)
+            straight = expect("return to W", 195)
+            walking = expect("keep walking beyond the old timeout", 425)
+            assert walking["ang"] == straight["ang"]
+            assert (walking["oldX"], walking["oldY"]) != (
+                straight["oldX"],
+                straight["oldY"],
+            )
+            release("w")
             expect("stop", 310)
     print(
         "Passed 24 forward turn reversals, checking movement and heading.", flush=True
@@ -251,7 +268,68 @@ def verify_switches(page, start):
     )
 
 
-def verify_browser(switches=False):
+def verify_actions(page, start):
+    """Visit every press order and unwind each prefix one key at a time."""
+    axes = ("ws", "ad", "qe", "f")
+    seen = set()
+
+    def expect(stack, label):
+        expected = sum(1 << "wasdfqe".index(k) for k in stack)
+        for delay in (95, 130):
+            page.wait_for_timeout(delay)
+            state = read()
+            if state["chord"] == expected:
+                return
+        raise AssertionError(
+            (
+                label,
+                stack,
+                expected,
+                {
+                    k: state[k]
+                    for k in ("chord", "held", "releases", "retired", "cmd", "clock")
+                },
+            )
+        )
+
+    def visit(stack, remaining):
+        seen.add(stack)
+        for axis in remaining:
+            for key in axis:
+                page.keyboard.down(key)
+                expect(stack + key, "press")
+                visit(stack + key, [a for a in remaining if a != axis])
+                page.keyboard.up(key)
+                expect(stack, "release " + key)
+
+    for axis in axes:
+        read = start()
+        expect("", "idle")
+        for key in axis:
+            page.keyboard.down(key)
+            expect(key, "press")
+            visit(key, [a for a in axes if a != axis])
+            page.keyboard.up(key)
+            expect("", "stop")
+        print(f"Passed {len(seen)} ordered chords so far.", flush=True)
+    # A press and release in one update should leave the held base intact.
+    for base in "wasdfqe":
+        read = start()
+        expect("", "idle")
+        page.keyboard.down(base)
+        expect(base, "hold")
+        for axis in axes:
+            if base not in axis:
+                for key in axis:
+                    page.keyboard.press(key)
+                    expect(base, ("tap", key))
+        page.keyboard.up(base)
+        expect("", "stop after taps")
+    assert len(seen) == 355
+    print("Passed all 355 press orders and 355 partial or final releases.")
+
+
+def verify_browser(switches=False, actions=False):
     from playwright.sync_api import sync_playwright
 
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -261,6 +339,10 @@ def verify_browser(switches=False):
         client.send("DOM.enable")
         client.send("CSS.enable")
         source = PAGE.read_text(encoding="utf8")
+
+        if actions:
+            # Long input-only traversals can outlive a player.
+            source = source.replace("</style>", "main{--playing:1!important}</style>")
 
         def start(x=1856, y=1600, wounds=0):
             # Only seed the starting registers. Chrome runs the same page and font.
@@ -303,8 +385,8 @@ def verify_browser(switches=False):
                     return state
             raise AssertionError(state)
 
-        if switches:
-            verify_switches(page, start)
+        if switches or actions:
+            (verify_switches if switches else verify_actions)(page, start)
             browser.close()
             return
         read = start()
@@ -471,3 +553,5 @@ if __name__ == "__main__":
         verify_browser()
     if "--switches" in sys.argv:
         verify_browser(switches=True)
+    if "--actions" in sys.argv:
+        verify_browser(actions=True)

@@ -5,24 +5,48 @@ import math
 from base64 import b64encode
 
 from fontTools.colorLib.builder import buildCOLR, buildCPAL
-from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
-from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib import sfnt
-from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.otBase import USE_HARFBUZZ_REPACKER
 from PIL import Image, ImageDraw
 
 from build import build_timestamp
 from doom_level import Level, name
 from doom_web import ROOT, WAD, Art
+from font_state import (
+    EM,
+    FontProgram,
+    Lookup,
+    Registers,
+    event_counter,
+    event_phase,
+    event_ramp,
+    event_values,
+)
 
-EM = 1600
+# The same lookup primitive maps an input and a previous state into
+# the next state for heading, damage, inventory and enemy hit counters.
+HEADING = Lookup(
+    0xF000,
+    "dirn",
+    "turn",
+    tuple(tuple((i + d) % 120 for i in range(120)) for d in (-1, 0, 1)),
+)
+COUNTER = Lookup(
+    0xF001,
+    "oper",
+    "incr",
+    tuple(tuple(max(0, min(50, i + d)) for i in range(51)) for d in (0, 1, -1, -10)),
+)
+
 BANK = 64
 
 
 def machine(level, art, codes):
-    widths = {".notdef": 0, "blank": 0, "grid": EM, "timer": EM}
-    cmap = {0xF004: "grid", 0xF005: "timer"}
+    program = FontProgram()
+    widths, cmap, features = program.widths, program.cmap, program.features
+    feature, value = program.feature, program.value
+    widths.update(blank=0, grid=EM, timer=EM)
+    cmap.update({0xF004: "grid", 0xF005: "timer"})
     # CSS cannot read key-up events from the field. Encode a rolling three-key history
     # plus the length modulo three so repeated letters also change its width.
     # Each digit uses three bits. Missing older letters are ignored by CSS.
@@ -55,11 +79,16 @@ def machine(level, art, codes):
     cmap[32] = "k0r"
     for n in range(3):
         widths[f"use{n}"] = EM - 1537 - n
-    features = [
-        *(f"@k{p} = [" + " ".join(f"k{p}{k}" for k in keys) + "];" for p in range(3)),
-        "@prev = [" + " ".join(prev_glyphs) + "];",
-        "@older = [" + " ".join(older_glyphs) + "];",
-    ]
+    features.extend(
+        [
+            *(
+                f"@k{p} = [" + " ".join(f"k{p}{k}" for k in keys) + "];"
+                for p in range(3)
+            ),
+            "@prev = [" + " ".join(prev_glyphs) + "];",
+            "@older = [" + " ".join(older_glyphs) + "];",
+        ]
+    )
     features.append("""
         @allkeys = [@k0 @k1 @k2];
         @use = [use0 use1 use2];
@@ -84,41 +113,10 @@ def machine(level, art, codes):
         } calt;
     """)
 
-    def value(n):
-        key = f"out{n}"
-        widths[key] = EM - n
-        return key
-
-    def feature(tag, rows):
-        features.append(f"feature {tag} {{")
-        for src, dests in rows.items():
-            widths.setdefault(src, EM)
-            features.append(f"sub {src} from [{' '.join(dests)}];")
-        features.append(f"}} {tag};")
-
     feature("tick", {"timer": [value((i + 1) % 105) for i in range(105)]})
-    # Direction, shot count and damage transitions are indexed by old state.
-    cmap.update(
-        {0xF000: "bearing", 0xF001: "counter", 0xF002: "rounds", 0xF003: "health"}
-    )
-    feature("dirn", {"bearing": ["left", "still", "right"]})
-    feature(
-        "turn",
-        {
-            k: [value((i + d) % 120) for i in range(120)]
-            for d, k in enumerate(("left", "still", "right"), -1)
-        },
-    )
-    feature(
-        "incr",
-        {
-            "counter": [
-                value(max(0, min(50, i + step)))
-                for step in (0, 1, -1, -10)
-                for i in range(51)
-            ]
-        },
-    )
+    cmap.update({0xF002: "rounds", 0xF003: "health"})
+    for table in (HEADING, COUNTER):
+        table.compile(program)
     feature("bull", {"rounds": [f"ammo{50 - i}" for i in range(51)]})
     feature("hlth", {"health": [f"life{4 - i}" for i in range(5)]})
     # Decode y then x, in 6-bit banks. Share identical column strips and rows.
@@ -172,36 +170,7 @@ def machine(level, art, codes):
     widths["rounds"] = widths["health"] = 0
     widths.update(dict.fromkeys(art.glyphs, 0))
     cmap.update(codes)
-    glyphs = {k: Glyph() for k in widths}
-    glyphs.update(art.glyphs)
-    fb = FontBuilder(EM, isTTF=True)
-    fb.setupGlyphOrder(list(widths))
-    fb.setupCharacterMap(cmap)
-    fb.setupGlyf(glyphs)
-    for g in fb.font["glyf"].glyphs.values():
-        if not g.isComposite():
-            g.recalcBounds(fb.font["glyf"])
-    for g in fb.font["glyf"].glyphs.values():
-        if g.isComposite():
-            g.recalcBounds(fb.font["glyf"])
-    fb.setupHorizontalMetrics(
-        {k: (val, getattr(fb.font["glyf"][k], "xMin", 0)) for k, val in widths.items()}
-    )
-    fb.setupHorizontalHeader(ascent=EM, descent=0)
-    fb.setupNameTable(
-        {
-            "familyName": "Hangar Engine",
-            "styleName": "Regular",
-            "fullName": "Hangar Engine",
-            "psName": "HangarEngine",
-        },
-        mac=False,
-    )
-    fb.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
-    fb.setupPost(keepGlyphNames=False)
-    fb.setupMaxp()
-    addOpenTypeFeaturesFromString(fb.font, "\n".join(features))
-    f = fb.font
+    f = program.build("Hangar Engine", art.glyphs)
     f["CPAL"] = buildCPAL([[(*[v / 255 for v in rgb], 1) for rgb in art.palette]])
     f["COLR"] = buildCOLR(art.layers, version=0, glyphMap=f.getReverseGlyphMap())
     f.cfg[USE_HARFBUZZ_REPACKER] = False
@@ -217,152 +186,111 @@ def encode(font):
     return b64encode(out.getvalue()).decode()
 
 
-class Registers:
-    """Glyph width or CSS length -> marker position -> next frame number."""
-
-    def __init__(self):
-        self.names = []
-        self.css = []
-        self.html = []
-
-    def add(self, k, expr=None, *, content="", scale=1, initial=0, overlay=False):
-        self.names.append(k)
-        self.css.append(f"""@property --{k}{{syntax:"<number>";inherits:true;initial-value:{initial}}}
-@keyframes read-{k}{{from{{--{k}:0}}to{{--{k}:{(EM + 1) * scale}}}}}""")
-        if expr is not None:
-            content = f'<b style="width:calc({EM}px - ({expr})*1px/{scale})"></b>'
-        bus = f'<div class="bus">{content}<i style="view-timeline:--v{k} x"></i></div>'
-        if overlay:
-            self.overlay = bus
-        else:
-            self.html.append(bus)
-
-    def style(self):
-        timelines = ",".join("--v" + k for k in self.names)
-        animations = ",".join(f"read-{k} linear both" for k in self.names)
-        return (
-            "\n".join(self.css)
-            + f"""
-main{{timeline-scope:{timelines};animation:{animations};animation-timeline:{timelines}}}
-.bus{{width:{EM}px;height:1px;overflow:hidden;white-space:nowrap;display:flex;position:fixed;top:0;left:0;transform:scale(.01);transform-origin:0 0;opacity:0;pointer-events:none}}
-.bus>*{{flex:none;height:1px;font:{EM}px/1 Engine;display:block;padding:0;margin:0;border:none;outline:0}}
-.bus i{{width:1px}}
-.bus input{{field-sizing:content;appearance:none;min-width:1px;max-width:{EM}px;font-feature-settings:"calt" 1}}
-"""
-        )
-
-
 # The later set wins when a quick tap begins and ends in one animation
 # sample. Blur clears the hold even if the page misses a key release.
-KEY_SENSOR = (
-    '<svg width="1600" height="1" aria-hidden="true">'
-    '<set attributeName="width" to="1599" begin="keys.keypress"/>'
-    '<set attributeName="width" to="1600" begin="keys.keyup;keys.blur"/>'
-    "</svg>"
-)
-
-
-# Capture a release even when the next repeat arrives before another frame.
-RELEASE_SENSOR = (
-    '<svg width="1600" height="1" aria-hidden="true">'
-    '<animate attributeName="width" from="1" to="1600" begin="keys.keyup;keys.blur" dur="1s"/>'
-    "</svg>"
-)
+KEY_SENSOR = event_values([("keys.keypress", 1), ("keys.keyup;keys.blur", 0)])
+RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur")
+COUNT_SENSOR = event_counter("releaseStage", "keys.keyup", "keys.keydown;keys.blur", 7)
+PHASE_SENSOR = event_phase("releasePhase", "keys.keyup", range(8))
+ACTIONS = "wasdfqe"
+OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}
 
 
 def keyboard(regs):
     regs.add(
-        "cmd",
+        "rawCmd",
         overlay=True,
         content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
     )
+    regs.add("cmd", "round(var(--rawCmd),1)")
     regs.add("prior", "var(--packet)")
     # The font identifies typed letters. SMIL observes the interval from
     # keypress to keyup without a script or waiting for keyboard auto-repeat.
     regs.add("held", content=KEY_SENSOR)
     regs.add("release", content=RELEASE_SENSOR)
+    regs.add("releases", content=COUNT_SENSOR)
     regs.add("lastRelease", "var(--release)")
-    # SMIL reports the release edge but not its key. Keep the mask from
-    # before a release so a following opposite direction can replace just
-    # that axis. In the other order, consume the displaced key's release.
-    opposite = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}
+    regs.add("upPhase", content=PHASE_SENSOR)
+    regs.add("lastUpPhase", "var(--upPhase)")
+    regs.add("lastCount", "var(--releases)")
+    # The keyboard provides press identities but anonymous releases. Give
+    # each held key a priority. Pressing a second key pushes it, releasing
+    # it reveals the previous action indefinitely. Auto-repeat never pushes.
+    # Opposite directions replace each other and their old release is spent.
     members = []
     swaps = []
     rules = [
         """
 --fresh:min(1,var(--arrivals));
 --down:clamp(0,round(var(--held),1),1);
---edge:clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1);
---recent:clamp(0,round(var(--release),1) - 480,1);
+--ups:max(mod(round(var(--upPhase),1) - round(var(--lastUpPhase),1),8),round(var(--releases),1) - round(var(--lastCount),1));
+--edge:max(min(1,var(--ups)),clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1));
 --lead:mod(var(--pr) - 1,8);
---previousMask:round(var(--chord),1);
---repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,var(--previousMask)));
---survivor:max(var(--down),round(var(--justRepeated),1));
---savedMask:round(var(--saved),1);
---lookup:calc(var(--recent)*(1 - var(--edge))*min(1,var(--savedMask)));
---source:calc((1 - var(--lookup))*var(--previousMask) + var(--lookup)*var(--savedMask));"""
+--repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,round(var(--chord),1)));
+--previousMask:round(var(--chord),1);"""
     ]
-    for i, key in enumerate("wasdfqe", 1):
-        # Browser layout can batch an old direction's auto-repeat with its
-        # replacement. Rank newer letters higher while changing a chord.
-        # Simultaneous opposite taps from rest still cancel each other.
+    for i, key in enumerate(ACTIONS, 1):
         matches = [
             f"max(0,1 - abs(var(--digit{j}) - {i}))*(1 + {2 - j}*min(1,var(--previousMask)))"
             for j in range(3)
         ]
-        competing = f"var(--rank{opposite[key]})" if key in opposite else "0"
-        bit = 1 << (i - 1)
+        competing = f"var(--rank{OPPOSITE[key]})" if key in OPPOSITE else "0"
         rules.append(f"""
 --rank{key}:max({",".join(matches)});
 --new{key}:clamp(0,var(--rank{key}) - {competing},1);
---old{key}:mod(round(down,var(--previousMask)/{bit},1),2);
---base{key}:mod(round(down,var(--source)/{bit},1),2);""")
-        if key in opposite:
+--old{key}:min(1,round(var(--order{key}),1));""")
+        if key in OPPOSITE:
+            other = OPPOSITE[key]
             swaps.append(
-                f"var(--new{key})*max(var(--base{opposite[key]}),min(1,var(--rank{opposite[key]})))"
+                f"var(--new{key})*max(var(--old{other}),min(1,var(--rank{other})))"
             )
     rules.append(f"""
+--top:max({",".join(f"round(var(--order{k}),1)" for k in ACTIONS)});
 --swap:max({",".join(swaps)});
---overlap:max(var(--swap)*var(--edge),round(var(--retired),1)*var(--edge));
---drop:calc(var(--edge)*(1 - var(--overlap)));
---resume:calc(var(--swap)*var(--lookup));
---pending:max(var(--swap)*(1 - var(--lookup)),round(var(--retired),1));
---coast:max(0,round(var(--grace),1) - var(--pulse));
---remaining:max(0,round(var(--bridge),1) - var(--pulse));
---carry:max(var(--down),var(--overlap),min(1,var(--remaining)));
---rebuild:calc(var(--fresh)*(1 - var(--swap))*max(var(--drop),var(--lookup)));
+--tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--repeat))*(1 - round(var(--retired),1)));
+--drop:max(0,max(var(--ups),var(--edge)) - max(var(--tap),var(--swap),round(var(--retired),1)));
+--reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
+--activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*var(--edge)));
 """)
+    regs.add("lastDrop", "max(0,3*min(1,var(--drop)),round(var(--lastDrop),1) - 1)")
     regs.add(
-        "saved",
-        "var(--enable)*(1 - var(--fresh))*(var(--drop)*var(--previousMask) + (1 - var(--edge))*var(--recent)*var(--savedMask))",
+        "retired",
+        "var(--enable)*(1 - var(--edge))*max(var(--swap),round(var(--retired),1))",
     )
-    regs.add("justRepeated", "var(--repeat)")
-    regs.add("retired", "var(--enable)*(1 - var(--edge))*var(--pending)")
-    # Briefly keep the other axes moving while the new key arrives. A
-    # bounded bridge also covers a keyup arriving after the replacement
-    # keydown, until auto-repeat takes over. A second keyup cancels both.
-    regs.add(
-        "grace",
-        "var(--enable)*max(1 - var(--fresh),var(--repeat))*(var(--drop)*6 + (1 - var(--edge))*var(--coast))",
-    )
-    regs.add(
-        "bridge",
-        "var(--enable)*max(42*max(var(--overlap),var(--resume)),(1 - var(--edge))*(1 - var(--down))*var(--remaining))",
-    )
-    # The field can reflect a repeat one layout before SMIL reports the
-    # preceding keyup. If the hold is already back on, the newest letter
-    # is the survivor. Otherwise it is the likely released direction.
-    for i, key in enumerate("wasdfqe", 1):
-        bit = 1 << (i - 1)
-        keep = f"(1 - var(--new{opposite[key]}))" if key in opposite else "1"
+    for i, key in enumerate(ACTIONS, 1):
+        keep = f"(1 - var(--new{OPPOSITE[key]}))" if key in OPPOSITE else "1"
+        # Compact surviving priorities to 1..4. New keys get 5..7 in
+        # chronological order, so replacements can happen indefinitely.
+        below = " + ".join(
+            f"var(--old{k})*clamp(0,round(var(--order{key}),1) - round(var(--order{k}),1),1)"
+            for k in ACTIONS
+            if k != key
+        )
+        above = " + ".join(
+            f"clamp(0,round(var(--order{k}),1) - round(var(--order{key}),1),1)"
+            for k in ACTIONS
+            if k != key
+        )
+        age = " + ".join(
+            f"{3 - j}*max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)
+        )
         rules.append(f"""
---retain{key}:max(var(--resume)*var(--base{key}),var(--old{key})*(1 - var(--rebuild))*max(var(--carry)*(1 - var(--drop)),var(--drop)*abs(var(--survivor) - min(1,abs(var(--lead) - {i}))),(1 - var(--edge))*min(1,var(--coast))));
---member{key}:max(var(--new{key}),{keep}*var(--retain{key}));
+--pop{key}:clamp(0,var(--drop) - ({above}),1);
+--stay{key}:calc(var(--old{key})*{keep}*(1 - var(--pop{key}))*(1 - var(--reassert)));
+--member{key}:calc(var(--enable)*max(var(--stay{key}),var(--new{key})*var(--activeInput),var(--reassert)*max(0,1 - abs(var(--lead) - {i}))));
 --life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--member{key})));
 --press{key}:min(1,var(--life{key}));""")
-        members.append(f"{bit}*var(--member{key})")
-        regs.add(f"ttl{key}", f"max(0,var(--life{key}) - var(--pulse))")
-    regs.add("chord", "var(--enable)*(" + " + ".join(members) + ")")
+        regs.store(
+            "order" + key,
+            [
+                (f"1 - var(--member{key})", 0),
+                (f"var(--stay{key})", f"1 + {below}"),
+                ("1", f"4 + {age}"),
+            ],
+        )
+        members.append(f"{1 << (i - 1)}*var(--member{key})")
+        regs.add("ttl" + key, f"max(0,var(--life{key}) - var(--pulse))")
+    regs.add("chord", " + ".join(members))
     regs.css.append("main{" + "".join(rules) + "}")
 
 
@@ -375,10 +303,7 @@ def controls(level):
         content="<span style='font-feature-settings:\"tick\" calc(1 + mod(var(--clk) + var(--pulse) - 1,105))'>&#xf005;</span>",
     )
     x, y = level.xy(level.spawn)
-    regs.add(
-        "ang",
-        content="""<span style='font-feature-settings:"dirn" calc(2 + var(--turn)),"turn" calc(1 + round(var(--ang),1))'>&#xf000;</span>""",
-    )
+    regs.mapped("ang", HEADING, row="1 + var(--turn)")
     regs.add("oldX", "var(--px)", scale=4, initial=x)
     regs.add("oldY", "var(--py)", scale=4, initial=y)
     regs.add("oldZ", "var(--pz)", initial=1024)
@@ -391,15 +316,12 @@ def controls(level):
         )
     regs.add("prevSeen", "var(--mask)")
     regs.add("cool", "mod((round(var(--cool),1) + var(--pulse))*var(--firing),15)")
-    regs.add("won", "max(round(var(--won),1),var(--exit))")
+    regs.store("won", [("var(--exit)", 1)])
     return regs
 
 
 def counter(regs, key, event):
-    regs.add(
-        key,
-        content=f"""<span style='font-feature-settings:"incr" calc(1 + round(var(--{key}),1) + 51*({event}))'>&#xf001;</span>""",
-    )
+    regs.mapped(key, COUNTER, row=event)
 
 
 def doors(level, regs):
@@ -514,7 +436,7 @@ def combat(level, art, regs):
         rules.append(f"""
 --take{n}:calc(var(--playing)*(1 - round(var(--taken{n}),1))*min(1,round(var(--{key}),1))*clamp(0,36 - hypot({x} - var(--px),{y} - var(--py)),1));
 """)
-        regs.add(f"taken{n}", f"max(round(var(--taken{n}),1),var(--take{n}))")
+        regs.store(f"taken{n}", [(f"var(--take{n})", 1)])
         events[key].append(f"var(--take{n})")
         sprite(t, pickups[t[3]], f"calc(1 - round(var(--taken{n}),1))")
     for n, t in enumerate(level.guards):
@@ -708,21 +630,16 @@ def build():
         "playing",
         "fresh",
         "edge",
-        "recent",
         "lead",
         "previousMask",
-        "survivor",
-        "savedMask",
-        "lookup",
-        "source",
+        "tap",
+        "ups",
+        "repeat",
+        "top",
         "swap",
-        "overlap",
         "drop",
-        "resume",
-        "coast",
-        "remaining",
-        "carry",
-        "rebuild",
+        "reassert",
+        "activeInput",
         "down",
         "enable",
         "blocked",
@@ -743,14 +660,38 @@ def build():
         "shoot",
         "nearest",
     ]
-    for key in "wasdfqe":
-        derived.extend(f"{prefix}{key}" for prefix in ("rank", "new", "member", "life", "press"))
+    for key in ACTIONS:
+        derived.extend(
+            f"{prefix}{key}"
+            for prefix in (
+                "rank",
+                "new",
+                "old",
+                "pop",
+                "stay",
+                "member",
+                "life",
+                "press",
+            )
+        )
     for door in level.panels:
-        derived.extend(f"{prefix}{door.sector}" for prefix in ("near", "open", "target"))
+        derived.extend(
+            f"{prefix}{door.sector}" for prefix in ("near", "open", "target")
+        )
     for i in range(len(level.guards)):
         derived.extend(
             f"{key}{i}"
-            for key in ("dx", "dy", "sight", "depth", "aim", "range", "attack", "walk", "alive")
+            for key in (
+                "dx",
+                "dy",
+                "sight",
+                "depth",
+                "aim",
+                "range",
+                "attack",
+                "walk",
+                "alive",
+            )
         )
     regs.css.extend(
         f'@property --{k}{{syntax:"<number>";inherits:true;initial-value:0}}'
