@@ -6,17 +6,19 @@ Experiments in animation and games using TrueType fonts. The HTML demos open loc
 
 Put the shareware `doom1.wad` beside [doom_live.py](doom_live.py), install the [Python dependencies](#run-directly-in-python) and run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local. The live build needs no C compiler.
 
-Tap a key to set a continuous command. **X** stops the action you selected. Click the view to restore keyboard focus. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
+Tap for a short action, or hold to repeat after your system's keyboard delay. Try **W + D** together to move and turn. Hold the left mouse button on the view to keep firing while you move. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
 
 | Keys | Action |
 | --- | --- |
 | W / S | Walk forward or back |
 | A / D | Turn left or right |
 | Q / E | Strafe left or right |
-| F | Fire repeatedly at the nearest enemy in your sights |
-| X | Stop moving or shooting |
+| F / left mouse button | Fire at the nearest enemy in your sights |
+| X | Cancel keyboard actions or close the map |
 | M | Pause and show the automap. Press X or a movement key to resume |
 | F5 | Restart |
+
+Keys light up while their actions are active. Each press lasts three game ticks (about 86 ms at full speed). The font encodes up to three recent letters and a repeating sequence number so that another copy of the same letter refreshes the action. The script-free page sees typed letters and system repeats. It cannot see individual key releases. If you hold several keys, the OS may repeat just the last one, so tap the others as needed.
 
 ### How the live loop works
 
@@ -36,7 +38,7 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     uv pip install playwright==1.66.1
     python verify_doom_live.py --browser
 
-The browser checks seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
+The browser checks cover taps, repeats, combined movement and fire, and mouse input. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
 
 ## Hangar · Doom in a browser font
 

@@ -5,6 +5,7 @@ import re
 import sys
 from base64 import b64decode
 from collections import deque
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -45,10 +46,20 @@ def verify_font():
         hb.shape(hbfont, b, features)
         return EM - sum(g.x_advance for g in b.glyph_positions)
 
-    for i, k in enumerate("xwasdfqem", 1):
-        assert read("WASD@#X" + k, calt=1) == i * 100
+    # The latest three keys and the repeat phase must be readable even
+    # when Chrome batches several changes into one layout pass.
+    keys = "xwasdfqe"
+    for prefix in ("", "W", "AS"):
+        for chord in product(keys, repeat=3):
+            text = prefix + "".join(chord)
+            digits = sum(keys.index(k) * 8**i for i, k in enumerate(reversed(chord)))
+            assert read(text, calt=1) == 1 + 512 * ((len(text) - 1) % 3) + digits, text
+    assert read("w", calt=1) == 506
+    assert read("WW", calt=1) == 970
+    assert read("W" * 300, calt=1) == 1098
+    assert read("WASD@#M", calt=1) == 1
     for i in range(105):
-        assert read("#", tick=1 + i) == (i + 1) % 105
+        assert read("\uf005", tick=1 + i) == (i + 1) % 105
     for i in range(120):
         for delta in (-1, 0, 1):
             assert read("\uf000", dirn=2 + delta, turn=1 + i) == (i + delta) % 120
@@ -68,8 +79,8 @@ def verify_font():
                 "xbnk": 1 + x // 64,
                 "xpos": 1 + x % 64,
             }
-            assert read("@", **features) == level.grid.getpixel((x, y)), (x, y)
-            assert read("@", sght=1, **features) == sight.getpixel((x, y)), (x, y)
+            assert read("\uf004", **features) == level.grid.getpixel((x, y)), (x, y)
+            assert read("\uf004", sght=1, **features) == sight.getpixel((x, y)), (x, y)
     assert sight.getpixel(level.cell(level.spawn)) == 0
     for i, t in enumerate(level.guards):
         assert sight.getpixel(level.cell(t)) & (1 << i)
@@ -143,25 +154,66 @@ def verify_browser():
 
         read = start()
         check(lambda s: s["clock"] > 1 and s["cell"] == 1024)
+
+        def settled():
+            return check(
+                lambda s: (
+                    all(s["ttl" + k] == 0 for k in "wasdfqe")
+                    and s["mouse"] == 0
+                    and s["cool"] == 0
+                )
+            )
+
+        def stopped():
+            before = settled()
+            page.wait_for_timeout(350)
+            after = read()
+            for k in ("oldX", "oldY", "ang", "used"):
+                assert before[k] == after[k], (k, before, after)
+            return after
+
         page.keyboard.press("w")
-        check(lambda s: s["oldY"] < 1520)
-        page.keyboard.press("x")
-        check(lambda s: s["cmd"] == 100)
-        page.wait_for_timeout(180)
-        pos = read()["oldY"]
-        page.keyboard.press("d")
-        check(lambda s: s["ang"] > 1 and s["oldY"] == pos)
+        check(lambda s: s["oldY"] < 1600)
+        assert stopped()["oldY"] == 1582
+        page.keyboard.press("w")
+        check(lambda s: s["oldY"] < 1582)
+        assert stopped()["oldY"] == 1564
+        # Send all three letters without a layout pass between them.
+        page.keyboard.insert_text("wdf")
+        check(lambda s: s["ang"] > 0 and s["used"] == 1 and s["oldY"] < 1564)
+        pos = stopped()
+        assert pos["ang"] == 3
+        page.keyboard.insert_text("qe")
+        page.wait_for_timeout(250)
+        assert stopped()["oldX"] == pos["oldX"]
+        # Playwright does not synthesize OS repeats for a held key. Repeated
+        # down events exercise the actual text input while the mouse fires.
+        page.mouse.move(410, 310)
+        page.mouse.down()
+        check(lambda s: s["mouse"] == 1 and s["focused"] == 1)
+        for _ in range(12):
+            page.keyboard.down("w")
+            page.wait_for_timeout(40)
+        page.keyboard.up("w")
+        check(lambda s: s["oldY"] < pos["oldY"] - 42 and s["used"] >= 3)
+        page.mouse.up()
+        stopped()
         page.keyboard.press("m")
-        check(lambda s: s["cmd"] == 900)
+        check(lambda s: s["map"] == 1)
         page.wait_for_timeout(180)
         clock = read()["clock"]
         page.wait_for_timeout(300)
         assert read()["clock"] == clock
+        page.keyboard.press("x")
+        check(lambda s: s["map"] == 0 and s["clock"] != clock)
         read = start(3712, 896)
         check(lambda s: s["seen"] == 2)
         page.keyboard.press("f")
-        check(lambda s: s["hits1"] == 2 and s["used"] >= 2)
-        page.keyboard.press("x")
+        check(lambda s: s["hits1"] == 1 and s["used"] == 1)
+        stopped()
+        page.mouse.click(410, 310, delay=65)
+        check(lambda s: s["hits1"] == 2 and s["used"] == 2)
+        stopped()
         read = start(3712, 896, 3)
         check(lambda s: s["wounds"] == 4, 10)
         read = start(3680, 2400, 2)
@@ -170,7 +222,7 @@ def verify_browser():
         check(lambda s: s["won"] == 1)
         browser.close()
         print(
-            "Passed offline Chrome movement, turn, pause, combat, death, medikit and exit checks with JavaScript disabled."
+            "Passed offline Chrome taps, repeats, overlapping inputs, mouse fire, pause, combat, death, medikit and exit checks with JavaScript disabled."
         )
 
 

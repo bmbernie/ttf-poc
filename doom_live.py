@@ -21,25 +21,42 @@ BANK = 64
 
 def machine(level, art, codes):
     widths = {".notdef": 0, "blank": 0, "grid": EM, "timer": EM}
-    cmap = {ord("@"): "grid", ord("#"): "timer"}
-    keys = []
-    for i, k in enumerate("xwasdfqem"):
-        key = "key" + k
-        widths[key] = EM - (i + 1) * 100
-        cmap[ord(k)] = cmap[ord(k.upper())] = key
-        keys.append(key)
+    cmap = {0xF004: "grid", 0xF005: "timer"}
+    # CSS cannot read key-up events from the field. Encode a rolling three-key history
+    # plus the length modulo three so repeated letters also change its width.
+    # Each digit uses three bits. Missing older letters are ignored by CSS.
+    keys = "xwasdfqe"
+    for i, k in enumerate(keys):
+        for phase in range(3):
+            widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + i + 7 * 8 + 7 * 64)
+        widths[f"prev{k}"] = (7 - i) * 8
+        widths[f"older{k}"] = (7 - i) * 64
+        cmap[ord(k)] = cmap[ord(k.upper())] = "k0" + k
     for i in range(32, 127):
-        cmap.setdefault(i, "keyx")
+        cmap.setdefault(i, "k0x")
+
+    features = []
+    for prefix in ("k0", "k1", "k2", "prev", "older"):
+        features.append(f"@{prefix} = [" + " ".join(prefix + k for k in keys) + "];")
+    features.append("""
+        @allkeys = [@k0 @k1 @k2];
+        feature calt {
+            lookup sequence {
+                sub @k0 @k0' by @k1;
+                sub @k1 @k0' by @k2;
+            } sequence;
+            lookup history {
+                sub @allkeys' @allkeys @allkeys @allkeys by blank;
+                sub @allkeys' @allkeys @allkeys by [@older @older @older];
+                sub @allkeys' @allkeys by [@prev @prev @prev];
+            } history;
+        } calt;
+    """)
 
     def value(n):
         key = f"out{n}"
         widths[key] = EM - n
         return key
-
-    features = [
-        "@keys = [grid timer " + " ".join(keys) + "];",
-        "feature calt { sub @keys' @keys by blank; } calt;",
-    ]
 
     def feature(tag, rows):
         features.append(f"feature {tag} {{")
@@ -161,15 +178,17 @@ class Registers:
         self.css = []
         self.html = []
 
-    def add(self, k, expr=None, *, content="", scale=1, initial=0):
+    def add(self, k, expr=None, *, content="", scale=1, initial=0, overlay=False):
         self.names.append(k)
         self.css.append(f"""@property --{k}{{syntax:"<number>";inherits:true;initial-value:{initial}}}
 @keyframes read-{k}{{from{{--{k}:0}}to{{--{k}:{(EM + 1) * scale}}}}}""")
         if expr is not None:
             content = f'<b style="width:calc({EM}px - ({expr})*1px/{scale})"></b>'
-        self.html.append(
-            f'<div class="bus">{content}<i style="view-timeline:--v{k} x"></i></div>'
-        )
+        bus = f'<div class="bus">{content}<i style="view-timeline:--v{k} x"></i></div>'
+        if overlay:
+            self.overlay = bus
+        else:
+            self.html.append(bus)
 
     def style(self):
         timelines = ",".join("--v" + k for k in self.names)
@@ -186,16 +205,32 @@ main{{timeline-scope:{timelines};animation:{animations};animation-timeline:{time
         )
 
 
-def controls(level):
-    regs = Registers()
+def keyboard(regs):
     regs.add(
         "cmd",
-        content='<input id="keys" autofocus placeholder="x" spellcheck="false" autocomplete="off" aria-label="Motion command">',
+        overlay=True,
+        content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
     )
+    regs.add("prior", "var(--packet)")
+    # Each press drives just its own channel for three game ticks. An OS
+    # repeat refreshes that channel. Multiple arrivals can share a frame.
+    rules = []
+    for i, key in enumerate("wasdfqe", 1):
+        matches = [f"max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)]
+        rules.append(f"""
+--life{key}:calc(var(--enable)*max(round(var(--ttl{key}),1),3*max({",".join(matches)})));
+--press{key}:min(1,var(--life{key}));""")
+        regs.add(f"ttl{key}", f"max(0,var(--life{key}) - var(--pulse))")
+    regs.css.append("main{" + "".join(rules) + "}")
+
+
+def controls(level):
+    regs = Registers()
+    keyboard(regs)
     regs.add("last", "var(--beat)")
     regs.add(
         "clock",
-        content="<span style='font-feature-settings:\"tick\" calc(1 + mod(round(var(--clock),1) + var(--pulse) - 1,105))'>#</span>",
+        content="<span style='font-feature-settings:\"tick\" calc(1 + mod(round(var(--clock),1) + var(--pulse) - 1,105))'>&#xf005;</span>",
     )
     x, y = level.xy(level.spawn)
     regs.add(
@@ -210,7 +245,7 @@ def controls(level):
     for key, flag in (("cell", 0), ("seen", 1)):
         regs.add(
             key,
-            content=f"""<span style='font-feature-settings:"ybnk" calc(1 + round(down,var(--gy)/64,1)),"ypos" calc(1 + mod(var(--gy),64)),"xbnk" calc(1 + round(down,var(--gx)/64,1)),"xpos" calc(1 + mod(var(--gx),64)),"sght" {flag}'>@</span>""",
+            content=f"""<span style='font-feature-settings:"ybnk" calc(1 + round(down,var(--gy)/64,1)),"ypos" calc(1 + mod(var(--gy),64)),"xbnk" calc(1 + round(down,var(--gx)/64,1)),"xpos" calc(1 + mod(var(--gx),64)),"sght" {flag}'>&#xf004;</span>""",
         )
     regs.add("prevSeen", "var(--mask)")
     regs.add("cool", "mod((round(var(--cool),1) + var(--pulse))*var(--firing),15)")
@@ -426,6 +461,7 @@ def build():
     for k, v in {
         "REGS": regs.style(),
         "BUS": "".join(regs.html),
+        "KEYS": regs.overlay,
         "STEP": str(level.step),
         "WORLD": world + sprites,
         "COMBAT": rules,
