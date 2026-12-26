@@ -74,6 +74,30 @@ def event_phase(prefix, events, values):
     )
 
 
+def event_window(prefix, events, duration, *, capacity=2, reset=""):
+    """Count events that occurred within a time window, up to capacity.
+
+    Each event advances the ring and fires a timed pulse in the vacated
+    slot. A reset ends outstanding pulses without disturbing the ring.
+    """
+    if not 2 <= capacity <= EM or duration <= 0:
+        raise ValueError("Invalid window")
+    stages = []
+    end = f' end="{escape(reset)}"' if reset else ""
+    for i in range(capacity):
+        begin = ("0s;" if i == 0 else "") + f"{prefix}{(i - 1) % capacity}.end"
+        slot = f"{prefix}{i}"
+        stages.append(
+            f'<animate id="{escape(slot)}" attributeName="width" from="0" to="0" '
+            f'additive="sum" begin="{escape(begin)}" end="{escape(events)}"/>'
+            f'<animate attributeName="width" from="-1" to="-1" additive="sum" '
+            f'begin="{escape(slot)}.end" dur="{duration}s"{end}/>'
+        )
+    return (
+        f'<svg width="{EM}" height="1" aria-hidden="true">' + "".join(stages) + "</svg>"
+    )
+
+
 def event_counter(prefix, increment, reset, capacity):
     """Saturating event count. Restarting a stage ends its old interval
     and starts the next. Stagger the reset times so an interval triggered by a

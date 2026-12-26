@@ -14,6 +14,7 @@ import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
 from doom_live import (
+    CADENCE_SENSOR,
     COUNT_SENSOR,
     EM,
     KEY_SENSOR,
@@ -33,7 +34,13 @@ def verify_font():
     # Only the empty keyboard timing elements may use SVG. All graphics
     # remain font outlines, and the input path must be entirely scriptless.
     without_sensors = page
-    for sensor in (KEY_SENSOR, RELEASE_SENSOR, COUNT_SENSOR, PHASE_SENSOR):
+    for sensor in (
+        KEY_SENSOR,
+        RELEASE_SENSOR,
+        COUNT_SENSOR,
+        PHASE_SENSOR,
+        CADENCE_SENSOR,
+    ):
         assert page.count(sensor.encode()) == 1
         without_sensors = without_sensors.replace(sensor.encode(), b"")
     assert not re.search(

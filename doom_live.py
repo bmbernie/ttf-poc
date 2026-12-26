@@ -21,6 +21,7 @@ from font_state import (
     event_phase,
     event_ramp,
     event_values,
+    event_window,
 )
 
 # The same lookup primitive maps an input and a previous state into
@@ -192,6 +193,9 @@ KEY_SENSOR = event_values([("keys.keypress", 1), ("keys.keyup;keys.blur", 0)])
 RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur")
 COUNT_SENSOR = event_counter("releaseStage", "keys.keyup", "keys.keydown;keys.blur", 7)
 PHASE_SENSOR = event_phase("releasePhase", "keys.keyup", range(8))
+CADENCE_SENSOR = event_window(
+    "keyPulse", "keys.keypress", 0.155, reset="keys.keyup;keys.blur"
+)
 ACTIONS = "wasdfqe"
 OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}
 
@@ -216,6 +220,7 @@ def keyboard(regs):
     regs.add("upPhase", content=PHASE_SENSOR)
     regs.add("lastUpPhase", "var(--upPhase)")
     regs.add("lastCount", "var(--releases)")
+    regs.add("cadence", content=CADENCE_SENSOR)
     # The keyboard provides press identities but anonymous releases. Give
     # each held key a priority. Pressing a second key pushes it, releasing
     # it reveals the previous action indefinitely. Auto-repeat never pushes.
@@ -258,8 +263,30 @@ def keyboard(regs):
 --tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--alreadyHeld))*(1 - round(var(--retired),1)));
 --drop:max(0,max(var(--ups),var(--edge)) - max(var(--tap),var(--swap),round(var(--retired),1)));
 --reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
+--fast:clamp(0,round(var(--cadence),1) - 1,1);
+--batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
+--confirm:calc(var(--repeat)*var(--fast)*var(--down)*max(round(var(--candidate),1),round(var(--pending),1)*var(--batchRepeat)));
+--remove:max(var(--drop) + var(--reassert),var(--confirm)*(1 + round(var(--candidate),1)));
 --activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*var(--edge)));
 """)
+    # Key-up has no letter. Keep the previous inference revisable until
+    # another press. Two closely spaced identical presses after that up
+    # are evidence of auto-repeat. The first one may have already put
+    # the repeating key back on the stack, so remove it before correcting.
+    regs.store(
+        "pending",
+        [
+            ("max(1 - var(--enable),var(--fresh))", 0),
+            ("var(--edge)", "min(1,var(--drop))"),
+        ],
+    )
+    regs.store(
+        "candidate",
+        [
+            ("max(1 - var(--enable),var(--edge),var(--reassert),var(--confirm))", 0),
+            ("var(--fresh)", "var(--repeat)*round(var(--pending),1)"),
+        ],
+    )
     regs.add(
         "lastDrop",
         "(1 - max(var(--fresh),var(--reassert)))*max(0,3*min(1,var(--drop)),round(var(--lastDrop),1) - 1)",
@@ -286,7 +313,7 @@ def keyboard(regs):
             f"{3 - j}*max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)
         )
         rules.append(f"""
---pop{key}:clamp(0,var(--drop) + var(--reassert) - ({above}),1);
+--pop{key}:clamp(0,var(--remove) - ({above}),1);
 --stay{key}:calc(var(--old{key})*{keep}*(1 - var(--pop{key})));
 --member{key}:calc(var(--enable)*max(var(--stay{key}),var(--new{key})*var(--activeInput),var(--reassert)*max(0,1 - abs(var(--lead) - {i}))));
 --life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--member{key})));
@@ -652,6 +679,10 @@ def build():
         "drop",
         "reassert",
         "activeInput",
+        "fast",
+        "batchRepeat",
+        "confirm",
+        "remove",
         "down",
         "enable",
         "blocked",
