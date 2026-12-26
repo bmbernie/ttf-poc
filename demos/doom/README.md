@@ -18,7 +18,7 @@ The native player and the turn-based scene capture require an x64 C compiler. Th
 
 ## Controls
 
-WASD movement, Q/E turn, F or the mouse fires, and Space opens doors. M pauses on the map. X clears input. F5 to restart.
+WASD movement, Q/E turn, mouse1 or F to shoot, and Space to open doors. M pauses on the map. X clears input. F5 to restart.
 
 Run [Debug-Hangar.cmd](live/Debug-Hangar.cmd) for the separate instrumented session. Its local traces are stored under `.doomtype/diagnostics` at the repository root. See [regression testing](../../TESTING.md).
 
