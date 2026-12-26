@@ -1,0 +1,443 @@
+"""Build Afterglow, a complete offline intro in less than 64 KiB."""
+
+import io
+from base64 import b64encode
+from math import cos, sin, sqrt, tau
+from pathlib import Path
+from random import Random
+
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import newTable
+from fontTools.ttLib.tables.TupleVariation import TupleVariation
+
+from build import build_timestamp
+from orbit_font import contour, knot, program
+
+ROOT = Path(__file__).resolve().parent
+SIZE = 65536
+PHASES = 64
+SAMPLES = 10
+RINGS = 80
+FIRST = 0xE000
+AXES = [
+    ("YAWX", 0, 0, 1, "Horizontal contraction"),
+    ("YAWZ", -1, 0, 1, "Horizontal depth"),
+    ("PITY", 0, 0, 1, "Vertical contraction"),
+    ("PITX", -1, 0, 1, "Vertical shear"),
+    ("PITZ", -1, 0, 1, "Vertical depth"),
+    ("TWST", 0, 0, 1, "Twist"),
+]
+
+
+def particle_layer(points):
+    # One touched point per diamond. IUP translates the other three. Each
+    # axis is one term of a two-axis orthographic rotation, not a frame.
+    pen = TTGlyphPen(None)
+    for x, y, z in points:
+        a, b = 256 + x, 256 + y
+        contour(pen, [(a - 3, b), (a, b + 3), (a + 3, b), (a, b - 3)])
+    variations = []
+    for tag, low, _, _, _ in AXES[:5]:
+        for sign in [1, -1] if low else [1]:
+            deltas = []
+            for x, y, z in points:
+                dx, dy = {
+                    "YAWX": (-2 * x, 0),
+                    "YAWZ": (z, 0),
+                    "PITY": (0, -y),
+                    "PITX": (0, x),
+                    "PITZ": (0, z),
+                }[tag]
+                deltas.extend([(sign * dx, sign * dy), None, None, None])
+            variations.append(
+                TupleVariation(
+                    {tag: (min(0, sign), sign, max(0, sign))}, deltas + [None] * 4
+                )
+            )
+    return pen.glyph(), variations
+
+
+def prism_function():
+    # The calling glyph supplies its phase. Cells 0..143 hold sin in Q12.
+    # Convert to 26.6 px, cull the back, and set the two vertical edges.
+    return program(
+        [
+            "PUSH[] 0 FDEF[] SVTCA[0]",
+            "MPPEM[] PUSH[] 80 GTEQ[] MPPEM[] PUSH[] 144 LT[] AND[] IF[]",
+            "MPPEM[] ADD[] PUSH[] 80 SUB[] PUSH[] 144 SWAP[] WS[]",
+            "PUSH[] 145 144 RS[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[] WS[]",
+            "PUSH[] 146 144 RS[] PUSH[] 16 ADD[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[] WS[]",
+            "PUSH[] 145 RS[] PUSH[] 146 RS[] GT[] IF[] PUSH[] 146 145 RS[] WS[] EIF[]",
+            "PUSH[] 0 145 RS[] SCFS[] PUSH[] 1 146 RS[] SCFS[]",
+            "PUSH[] 2 146 RS[] SCFS[] PUSH[] 3 145 RS[] SCFS[]",
+            "ELSE[] POP[] EIF[] ENDF[]",
+        ]
+    )
+
+
+def prism_bounds(phase, frame):
+    angle = tau * (phase + frame) / PHASES
+    bottom = 80 + 68 * sin(angle)
+    return bottom, max(bottom, 80 + 68 * cos(angle))
+
+
+def prism_glyph(phase):
+    # A coarse variable-outline version stays animated without hinting.
+    # The native VM replaces these heights with exact pixel coordinates.
+    def coords(frame):
+        lo, hi = prism_bounds(phase, frame)
+        scale = 512 / (80 + frame)
+        return [round(h * scale) for h in (lo, hi, hi, lo)]
+
+    base = coords(0)
+    if base[0] == base[1]:
+        base[1] += 1
+        base[2] += 1
+    pen = TTGlyphPen(None)
+    contour(pen, list(zip((0, 0, 64, 64), base)))
+    glyph = pen.glyph()
+    glyph.program = program([f"PUSH[] {phase} 0 CALL[]"])
+    variations = []
+    # Split interpolation precisely where a face turns edge on. Otherwise
+    # interpolating from visible to hidden leaves a conspicuous wedge.
+    breaks = {i / SAMPLES for i in range(SAMPLES + 1)}
+    breaks.update(((edge - phase) % PHASES) / PHASES for edge in (8, 40))
+    keys = sorted(breaks) + [1]
+    for support in zip(keys, keys[1:], keys[2:]):
+        frame = PHASES * support[1]
+        # Maintain ten pixels of width as the ppem clock advances.
+        dw = round(5120 / (80 + frame)) - 64
+        changes = [
+            (dx, new - old) for dx, old, new in zip((0, 0, dw, dw), base, coords(frame))
+        ]
+        variations.append(TupleVariation({"TWST": support}, changes + [None] * 4))
+    return glyph, variations
+
+
+def sun():
+    pen = TTGlyphPen(None)
+    for low, high in [
+        (2, 12),
+        (22, 36),
+        (46, 63),
+        (73, 94),
+        (104, 128),
+        (137, 165),
+        (173, 204),
+        (211, 245),
+        (251, 288),
+        (293, 334),
+        (338, 512),
+    ]:
+        arc = []
+        for i in range(13 if high != 512 else 49):
+            y = low + (high - low) * i / (12 if high != 512 else 48)
+            arc.append((round(sqrt(256**2 - (y - 256) ** 2)), round(y)))
+        contour(
+            pen,
+            [(256 - x, y) for x, y in arc]
+            + [(256 + x, y) for x, y in reversed(arc) if x],
+        )
+    return pen.glyph()
+
+
+def terrain():
+    rng = Random(17)
+    pen = TTGlyphPen(None)
+    line = []
+    for x in range(0, 1025, 8):
+        h = (
+            30
+            + abs(x - 512) * 0.28
+            + 28 * sin(x * 0.031)
+            + 14 * sin(x * 0.06)
+            + rng.random() * 32
+        )
+        line.append((x, round(max(20, h))))
+    contour(pen, [(0, 0), *line, (1024, 0)])
+    return pen.glyph()
+
+
+def portal():
+    pen = TTGlyphPen(None)
+    for i in range(12):
+
+        def point(j, r):
+            a = tau * j / 12
+            return round(256 + r * cos(a)), round(256 + r * sin(a))
+
+        contour(
+            pen,
+            [point(i, 249), point(i + 0.97, 249), point(i + 0.97, 243), point(i, 243)],
+        )
+        contour(
+            pen,
+            [point(i, 241), point(i + 0.04, 241), point(i + 0.04, 205), point(i, 205)],
+        )
+    return pen.glyph()
+
+
+def logo():
+    """Draw the title as one angular display glyph, centred on the em."""
+    letters = {
+        "A": [
+            [
+                (0, 100),
+                (22, 0),
+                (77, 0),
+                (99, 100),
+                (70, 100),
+                (66, 80),
+                (33, 80),
+                (29, 100),
+            ],
+            [(38, 58), (61, 58), (53, 23), (46, 23)],
+        ],
+        "F": [
+            [
+                (0, 100),
+                (0, 0),
+                (85, 0),
+                (85, 24),
+                (29, 24),
+                (29, 42),
+                (70, 42),
+                (70, 65),
+                (29, 65),
+                (29, 100),
+            ]
+        ],
+        "T": [
+            [
+                (0, 0),
+                (92, 0),
+                (92, 24),
+                (61, 24),
+                (61, 100),
+                (31, 100),
+                (31, 24),
+                (0, 24),
+            ]
+        ],
+        "E": [
+            [
+                (0, 0),
+                (84, 0),
+                (84, 24),
+                (29, 24),
+                (29, 39),
+                (73, 39),
+                (73, 60),
+                (29, 60),
+                (29, 76),
+                (84, 76),
+                (84, 100),
+                (0, 100),
+            ]
+        ],
+        "R": [
+            [
+                (0, 100),
+                (0, 0),
+                (78, 0),
+                (95, 17),
+                (95, 52),
+                (78, 67),
+                (96, 100),
+                (63, 100),
+                (48, 70),
+                (29, 70),
+                (29, 100),
+            ],
+            [(29, 46), (62, 46), (66, 42), (66, 28), (62, 24), (29, 24)],
+        ],
+        "G": [
+            [
+                (0, 81),
+                (0, 19),
+                (19, 0),
+                (96, 0),
+                (96, 24),
+                (34, 24),
+                (29, 29),
+                (29, 71),
+                (34, 76),
+                (68, 76),
+                (68, 62),
+                (48, 62),
+                (48, 42),
+                (96, 42),
+                (96, 100),
+                (19, 100),
+            ]
+        ],
+        "L": [[(0, 0), (29, 0), (29, 76), (79, 76), (79, 100), (0, 100)]],
+        "O": [
+            [
+                (0, 19),
+                (19, 0),
+                (80, 0),
+                (99, 19),
+                (99, 81),
+                (80, 100),
+                (19, 100),
+                (0, 81),
+            ],
+            [
+                (29, 70),
+                (35, 76),
+                (64, 76),
+                (70, 70),
+                (70, 30),
+                (64, 24),
+                (35, 24),
+                (29, 30),
+            ],
+        ],
+        "W": [
+            [
+                (0, 0),
+                (28, 0),
+                (38, 69),
+                (52, 0),
+                (82, 0),
+                (96, 69),
+                (106, 0),
+                (134, 0),
+                (117, 100),
+                (78, 100),
+                (67, 47),
+                (56, 100),
+                (17, 100),
+            ]
+        ],
+    }
+    pen = TTGlyphPen(None)
+    pos = 0
+    for letter in "AFTERGLOW":
+        paths = letters[letter]
+        for poly in paths:
+            contour(pen, [(pos + x, 306 - y) for x, y in poly])
+        pos += max(x for x, y in paths[0]) + 6
+    return pen.glyph(), pos - 6
+
+
+def build():
+    glyphs = {
+        ".notdef": TTGlyphPen(None).glyph(),
+        "sun": sun(),
+        "ridge": terrain(),
+        "gate": portal(),
+    }
+    cmap = {ord("S"): "sun", ord("M"): "ridge", ord("O"): "gate"}
+    glyphs["title"], advance = logo()
+    cmap[ord("T")] = "title"
+    variations = {k: [] for k in glyphs}
+    for name, cloud in zip("ABC", knot(RINGS)):
+        cmap[ord(name)] = name
+        glyphs[name], variations[name] = particle_layer(
+            [tuple(round(c) for c in p) for p in cloud]
+        )
+    for phase in range(PHASES):
+        name = f"p{phase}"
+        cmap[FIRST + phase] = name
+        glyphs[name], variations[name] = prism_glyph(phase)
+    fb = FontBuilder(512, isTTF=True)
+    fb.setupGlyphOrder(list(glyphs))
+    fb.setupCharacterMap(cmap)
+    fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics(
+        {
+            k: (
+                advance
+                if k == "title"
+                else 128
+                if k.startswith("p")
+                else 1024
+                if k == "ridge"
+                else 512,
+                getattr(g, "xMin", 0),
+            )
+            for k, g in glyphs.items()
+        }
+    )
+    fb.setupHorizontalHeader(ascent=512, descent=0)
+    fb.setupNameTable(
+        {
+            "familyName": "Afterglow",
+            "styleName": "Regular",
+            "fullName": "Afterglow",
+            "psName": "Afterglow",
+            "uniqueFontIdentifier": "Afterglow-1",
+        }
+    )
+    fb.setupOS2(sTypoAscender=512, sTypoDescender=0, usWinAscent=512, usWinDescent=0)
+    fb.setupPost()
+    fb.setupMaxp()
+    fb.setupFvar(AXES, [])
+    fb.setupGvar(variations)
+    prep = program(
+        [f"PUSH[] {i} {round(4096 * sin(tau * i / 64))} WS[]" for i in range(144)]
+    )
+    for tag, prog in [("fpgm", prism_function()), ("prep", prep)]:
+        fb.font[tag] = newTable(tag)
+        fb.font[tag].program = prog
+    m = fb.font["maxp"]
+    m.maxStorage, m.maxFunctionDefs, m.maxStackElements, m.maxSizeOfInstructions = (
+        147,
+        1,
+        16,
+        4,
+    )
+    head = fb.font["head"]
+    head.flags |= 4
+    head.created = head.modified = build_timestamp()
+    raw = io.BytesIO()
+    fb.save(raw)
+    buf = io.BytesIO()
+    fb.font.flavor = "woff"
+    fb.save(buf)
+    return raw.getvalue(), buf.getvalue()
+
+
+def ribbon():
+    return "".join(
+        "<i>" + "".join(chr(FIRST + (x + j * 16) % 64) for x in range(80)) + "</i>"
+        for j in range(4)
+    )
+
+
+def main():
+    raw, packed = build()
+    page = (ROOT / "afterglow.template.html").read_text(encoding="utf8")
+    rng = Random(7)
+    stars = ",".join(
+        f"{rng.randrange(1000) / 10}cqw {rng.randrange(560) / 10}cqw 0 {rng.choice(['0', '0', '.04cqw'])} {rng.choice(['#fffb', '#aef8', '#fdff'])}"
+        for _ in range(116)
+    )
+    page = page.replace("{{STARS}}", stars)
+    page = page.replace("{{FONT}}", b64encode(packed).decode()).replace(
+        "{{RIBBON}}", ribbon()
+    )
+    page = page.replace(
+        "{{PORTALS}}", "".join(f'<i style="--i:{i}">O</i>' for i in range(20))
+    )
+    page = page.replace(
+        "{{RIDGE}}",
+        '<i class="sun">S</i><i class="far">M</i><i class="near">M</i><div class="floor"></div>',
+    )
+    page = page.replace("{{TITLE}}", '<div class="logo"><i>T</i><b></b><b></b></div>')
+    assert "{{" not in page
+    intro = "\n".join(line.strip() for line in page.splitlines()).encode("utf8")
+    print(
+        f"TTF {len(raw)} B, WOFF {len(packed)} B, offline HTML {len(intro)} B, spare {SIZE - len(intro)} B"
+    )
+    if max(len(intro), len(raw)) > SIZE:
+        raise ValueError("64 KiB budget exceeded")
+    (ROOT / "Afterglow.ttf").write_bytes(raw)
+    (ROOT / "afterglow.html").write_bytes(intro)
+
+
+if __name__ == "__main__":
+    main()

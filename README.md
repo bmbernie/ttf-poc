@@ -2,6 +2,27 @@
 
 Experiments in making fonts draw animated scenes. Download the repository and open the HTML files locally. No JavaScript, server or font installation is required.
 
+## Afterglow · 64K intro
+
+Save [afterglow.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/afterglow.html) and open it in a modern browser. This one file contains a silent 40-second loop, controls and a compressed copy of [Afterglow.ttf](Afterglow.ttf). It works offline without JavaScript, WebAssembly, canvas or recorded frames. Use **Auto** for the full sequence, a numbered chapter to loop an effect, or the pause control to freeze playback.
+
+| Time | Scene | How it works |
+| --- | --- | --- |
+| 0–8 s | Title | The logo, sunset and mountains are custom glyphs. CSS adds chrome lettering, stars and a moving perspective grid. |
+| 8–16 s | Trefoil | Three glyphs contain 960 particles. CSS supplies five coefficients of a rotation matrix to the variable font, which projects the points onto the screen. |
+| 16–24 s | Helix | A shared TrueType function reads the pixel size and projects two corners of each strip. A sixth variation axis supplies approximate motion if the browser skips hinting. |
+| 24–32 s | Tunnel | CSS staggers 20 instances of a single segmented ring glyph along a curved path. |
+| 32–40 s | Credits | The sunset returns with a masked text scroll. |
+
+The intro needs CSS typed custom properties, trigonometric functions and variable fonts. The ribbon can look different depending on renderer, zoom and display scaling. Seeing it move alone does not establish that hinting ran.
+
+To rebuild and test with the Python dependencies listed below, run
+
+    python afterglow.py
+    python verify_afterglow.py
+
+The build enforces a 65,536-byte ceiling on both the complete HTML file and the separate uncompressed TTF. The verifier checks the embedded font against the standalone one, tests 4,096 ribbon slices with and without hinting and checks the 3D projection at 48 orientations.
+
 ## Orbit Loom
 
 One [TrueType font](OrbitLoom.ttf) drives two original demoscene effects. Download [orbit.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/orbit.html) and open it locally. It embeds the font and a recording of the 3D effect.

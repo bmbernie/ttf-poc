@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#040313">
+<title>AFTERGLOW / 64K TrueType intro</title>
+<style>
+@font-face{font-family:AG;src:url(data:font/woff;base64,{{FONT}}) format("woff");font-display:block}
+@property --a{syntax:"<angle>";inherits:true;initial-value:0deg}
+@property --z{syntax:"<number>";inherits:false;initial-value:0}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--pink:#ff368e;--ice:#59faff;--ink:#050412}
+body{margin:0;min-height:100vh;min-height:100dvh;background:#03020b;color:#fff;display:grid;place-items:center;font:12px/1.3 'Courier New',monospace}
+main{width:min(100%, calc((100dvh - 64px)*16/9));container-type:inline-size}
+.player{isolation:isolate;position:relative;overflow:hidden;width:100%;aspect-ratio:16/9;background:var(--ink)}
+.player *{pointer-events:none}
+i{font:1em/1 AG;display:block;position:absolute}
+section,.sky,.dust,.sweep{position:absolute;inset:0;overflow:hidden}
+section{animation:cut 40s calc(-40s + var(--start)) linear infinite}
+@keyframes cut{0%,18%{opacity:1;visibility:visible}20%,98%{opacity:0;visibility:hidden}100%{opacity:1;visibility:visible}}
+.rise{--start:0s}
+.orbit{--start:8s}
+.twist{--start:16s}
+.warp{--start:24s}
+.end{--start:32s}
+.sky{background:radial-gradient(ellipse at 50% 68%,#ff4d6a 0%,#bb167a 28%,#461769 47%,#180f46 63%,#060519 88%)}
+.dust:before,.dust:after{content:"";position:absolute;width:.15cqw;height:.15cqw;border-radius:50%;box-shadow:{{STARS}};animation:drift 24s linear infinite}
+.dust:after{left:100%}
+@keyframes drift{to{transform:translateX(-100cqw)}}
+.sky .dust{bottom:38%;mask-image:linear-gradient(#000 45%,transparent)}
+.sun{color:#ffad4c;top:9%;font-size:32cqw;left:34%;background:linear-gradient(#fffbd4,#ffce53 18%,#ff6950 42%,#ff247c 76%);background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 2cqw #ff634991);animation:float 8s ease-in-out infinite}
+@keyframes float{50%{translate:0 -2cqw}}
+.far,.near{bottom:33%;left:-1%;font-size:51cqw;transform:scaleY(.74);transform-origin:bottom;color:#511460;text-shadow:0 -.22cqw #ff58bd}
+.far{scale:-1 1;bottom:30%;color:#872571}
+.near{bottom:29%;color:#130d38;text-shadow:0 -.18cqw #fc4cbb,0 -.5cqw 2cqw #fc258473}
+.floor{position:absolute;inset:68% 0 0;perspective-origin:50% 0;background:radial-gradient(ellipse at 50% 0%,#782682,#201042 42%,#080525 85%);border-top:.18cqw solid #ff85e0;box-shadow:0 0 2cqw #ff22c9;overflow:hidden;perspective:14cqw}
+.floor:before{content:"";position:absolute;inset:-220% -160%;background:linear-gradient(90deg,#a552ff max(1px,.11cqw),transparent max(1px,.11cqw)),linear-gradient(#bb52ff max(1px,.12cqw),transparent max(1px,.12cqw));background-size:8cqw 4cqw;transform:translateY(-3cqw) rotateX(61deg);animation:road .45s linear infinite}
+@keyframes road{to{background-position:0 4cqw}}
+.floor:after{content:"";position:absolute;inset:0;background:linear-gradient(#ff69d0a6,transparent 8%,transparent 58%,#08042888)}
+.logo{width:100%;position:absolute;top:47%;height:10cqw;translate:0 -50%;animation:breath 8s ease-in-out infinite}
+.logo i{font-size:46cqw;position:absolute;left:50%;top:50%;translate:-50% -50%;transform:skew(-12deg);color:#fff;
+background:linear-gradient(#fff 40%,#eefcff 41.4%,#91cafb 44%,#9d83e8 47%,#3c2168 49%,#fff 49.7%,#ffccff 50%,#ff70cb 53%,#ed297f 57%,#ffbad8 59.5%,#fff 60%);background-clip:text;-webkit-text-fill-color:transparent;
+-webkit-text-stroke:.14cqw white;filter:drop-shadow(.15cqw .28cqw #600351) drop-shadow(.2cqw .2cqw #2c0d54) drop-shadow(0 .4cqw .8cqw #400a51)}
+@keyframes breath{0%,100%{scale:.96}50%{scale:1.04}}
+.logo b,.spark{position:absolute;top:-23%;left:14.5%;width:5cqw;aspect-ratio:1;background:white;clip-path:polygon(50% 0,54% 45%,100% 50%,54% 55%,50% 100%,46% 55%,0 50%,46% 45%);animation:glint 2.8s ease-in-out infinite}
+.logo b+b{left:77%;top:66%;animation-delay:-1.5s}
+@keyframes glint{0%,45%,100%{scale:.1;rotate:-30deg}25%,55%{scale:1;rotate:15deg}}
+.kicker{position:absolute;top:81%;width:100%;text-align:center;font:bold 1.32cqw/1.25 monospace;letter-spacing:.48em;text-shadow:0 0 1cqw #a6eaff,0 2px #291145}
+.sweep{background:repeating-linear-gradient(transparent 0 3px,#03031622 3px 4px);box-shadow:inset 0 0 6cqw #02010b80}
+section.orbit{background:radial-gradient(ellipse at 50% 46%,#381459 0,#100927 46%,#050412 75%)}
+.orbit .dust{opacity:.68}
+@keyframes spin{to{--a:360deg}}
+.knot{position:absolute;inset:0;animation:spin 4s linear infinite;transform:rotate(calc(16deg * sin(var(--a))));--p:calc(56deg * sin(var(--a) + 30deg))}
+.knot i{top:50%;left:50%;translate:-50% -50%;font-size:65cqw;
+font-variation-settings:"YAWX" calc((1 - cos(var(--a)))/2),"YAWZ" calc(-1*sin(var(--a))),"PITY" calc(1 - cos(var(--p))),"PITX" calc(-1*sin(var(--a))*sin(var(--p))),"PITZ" calc(-1*cos(var(--a))*sin(var(--p)));
+color:var(--ice);filter:drop-shadow(0 0 .34cqw currentColor);mix-blend-mode:screen}
+.knot i+i{color:#9771ff}
+.knot i+i+i{color:#ff4088}
+.scope{position:absolute;left:50%;top:50%;translate:-50% -50%;width:47cqw;aspect-ratio:1;border:1px solid #9364ff42;border-radius:50%}
+.scope:before,.scope:after{content:"";position:absolute;inset:-1.5cqw;border:1px dashed #735dff70;border-radius:50%;animation:roll 32s linear infinite}
+.scope:after{inset:2cqw;border:1px solid #53f6ff22}
+@keyframes roll{to{rotate:360deg}}
+.tag{position:absolute;text-shadow:0 2px 4px #03021f,0 0 1cqw #03021f;left:4%;bottom:7%;font:bold italic 3.4cqw/.95 system-ui;letter-spacing:-.04em;text-transform:uppercase}
+.tag small{display:block;color:var(--ice);font:600 1cqw monospace;letter-spacing:.3em;margin-bottom:.8cqw}
+section.twist{background:linear-gradient(#07051d,#271147 48%,#060316)}
+section.twist:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,#89226c30 0 .12cqw,transparent .12cqw 3cqw)}
+.loom{position:absolute;left:0;width:800px;height:160px;transform-origin:left center;--fit:tan(atan2(100cqw,800px));transform:scaleX(var(--fit));top:calc(50% - 80px);animation:rock 4s ease-in-out infinite}
+@keyframes rock{0%,100%{translate:0 -8cqw}50%{translate:0 8cqw}}
+.loom i{bottom:0;left:0;white-space:nowrap;font-size:80px;letter-spacing:calc(10px - .25em);color:var(--ice);animation:turn 2s steps(64,end) infinite}
+.loom i+i{color:#723aff}
+.loom i+i+i{color:#ff2d88}
+.loom i+i+i+i{color:#ffc459}
+@keyframes turn{from{font-size:80px;font-variation-settings:"TWST" 0}to{font-size:144px;font-variation-settings:"TWST" 1}}
+.loom.echo{scale:1 -1;animation-delay:-2s;opacity:.5;mix-blend-mode:screen}
+.echo i{animation-direction:reverse}
+section.warp{background:radial-gradient(ellipse,#030312 2%,#211455 60%,#07051a)}
+.tunnel{position:absolute;inset:0;animation:spin 8s linear infinite}
+.tunnel i{font-size:100cqw;color:#56efff;left:50%;top:50%;translate:-50% -50%;animation:travel 2s calc(-.1s * var(--i)) linear infinite;
+--bend:calc(var(--a) + 180deg * var(--z));
+transform:translate(calc(17cqw * cos(var(--bend))),calc(7cqw * sin(2 * var(--bend)))) rotate(calc(var(--a) + 80deg * var(--z))) scale(calc(.035 + 1.65 * var(--z) * var(--z) * var(--z)))}
+.tunnel i:nth-child(3n){color:#ff4a99}
+.tunnel i:nth-child(3n+1){color:#947cff}
+@keyframes travel{from{--z:0;opacity:0}35%{opacity:.95}to{--z:1;opacity:1}}
+.end .sky{filter:hue-rotate(-36deg) brightness(.7)}
+.end .logo{top:28%;width:64%;left:18%}
+.end .logo i{font-size:32cqw}
+.end .logo b{display:none}
+.roll{position:absolute;left:0;right:0;top:41%;height:25cqw;overflow:hidden;mask-image:linear-gradient(transparent,#000 20% 80%,transparent)}
+.copy{text-align:center;animation:credits 8s linear infinite;font:bold 2.15cqw/1.48 monospace;letter-spacing:.1em;white-space:pre;text-shadow:0 .18cqw #080415}
+.copy strong{color:var(--ice);letter-spacing:.32em;font-size:1.55cqw}
+@keyframes credits{from{transform:translateY(18cqw)}to{transform:translateY(-92%)}}
+@container(max-width:720px){.loom{transform:scale(var(--fit))}}
+/* All cues share one 40-second timebase. Manual mode loops a selected scene. */
+nav{display:flex;align-items:center;justify-content:center;gap:clamp(8px,2.4cqw,46px);height:56px;color:#a19ebc;font:bold clamp(10px,1.1cqw,13px)/1.3 monospace;letter-spacing:.13em;text-transform:uppercase}
+label{position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;min-height:40px;transition:color .2s}
+input{appearance:none;position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;width:100%;height:100%}
+label:has(:focus-visible){outline:2px solid var(--ice);outline-offset:3px}
+label:hover,label:has(:checked){color:white}
+label:has(:checked)::after{content:"";position:absolute;height:2px;bottom:2px;left:0;right:0;background:var(--ice)}
+label:has(#hold){color:white;width:36px}
+label:has(#hold)::after{display:none}
+.pause{height:14px;width:11px;border-inline:4px solid}
+#hold:checked+.pause{height:0;width:0;border:none;border-left:12px solid var(--ice);border-top:8px solid transparent;border-bottom:8px solid transparent}
+main:has(#hold:checked) .player *,main:has(#hold:checked) .player *:before,main:has(#hold:checked) .player *:after,main:has(#hold:checked) .chap,main:has(#hold:checked) .timer{animation-play-state:paused!important}
+.timer{height:2px;background:linear-gradient(90deg,#8f50ff,var(--pink) 65%,var(--ice));animation:timeline 40s linear infinite;transform-origin:left}
+@keyframes timeline{from{scale:0 1}to{scale:1 1}}
+main:not(:has(#auto:checked)) section{animation:none;display:none}
+main:not(:has(#auto:checked)) .timer{animation:none;background:#1a1629}
+main:has(#one:checked) section.rise,main:has(#two:checked) section.orbit,main:has(#three:checked) section.twist,main:has(#four:checked) section.warp,main:has(#five:checked) section.end{display:block}
+main:has(#five:checked) .copy{animation-name:manualCredits}
+@keyframes manualCredits{from{transform:translateY(18cqw)}to{transform:translateY(-92%)}}
+main:has(#auto:checked) .chap{animation:cue 40s calc(-40s + var(--start)) infinite}
+@keyframes cue{0%,18%{color:var(--ice)}20%,98%{color:#a19ebc}100%{color:var(--ice)}}
+.chap:has(:checked){color:var(--ice)}
+.chap span{font-weight:normal}
+@container(max-width:660px){
+  .kicker{font-size:2cqw;top:80%}
+  .tag{font-size:4.2cqw}
+  .tag small{font-size:1.7cqw}
+  .copy{font-size:2.7cqw}
+  .copy strong{font-size:2cqw}
+  .sweep{opacity:.65}
+}
+@media(max-width:730px){.chap span{display:none}nav{gap:2cqw;font-size:12px}label{min-width:8cqw}}
+</style>
+
+<main>
+<div class="player" role="img" aria-label="Afterglow, a looping 40-second TrueType intro">
+<section class="rise"><div class="sky"><div class="dust"></div>{{RIDGE}}</div>
+{{TITLE}}<div class="kicker">A 64K TRUETYPE INTRO</div></section>
+<section class="orbit"><div class="dust"></div><div class="scope"></div>
+<div class="knot"><i>A</i><i>B</i><i>C</i></div>
+<div class="tag"><small>02 / PARTICLES</small>Trefoil</div></section>
+<section class="twist"><div class="dust"></div>
+<div class="loom echo">{{RIBBON}}</div>
+<div class="loom">{{RIBBON}}</div>
+<div class="tag"><small>03 / RASTER</small>Double helix</div></section>
+<section class="warp"><div class="dust"></div>
+<div class="tunnel">{{PORTALS}}</div>
+<div class="tag"><small>04 / WARP</small>Slipstream</div></section>
+<section class="end"><div class="sky"><div class="dust"></div>{{RIDGE}}</div>
+{{TITLE}}
+<div class="roll"><div class="copy"><strong>AFTERGLOW</strong>
+A 64K TRUETYPE INTRO
+
+<strong>GEOMETRY</strong>
+960 DOTS / FIVE AXES
+
+<strong>PROJECT</strong>
+BMBERNIE / TTF-POC
+
+<strong>GREETINGS</strong>
+TO THE DEMOSCENE
+
+SEE YOU NEXT LOOP</div></div></section>
+<div class="sweep"></div>
+</div>
+<div class="timer"></div>
+<nav aria-label="Playback">
+<label><input type="checkbox" id="hold" aria-label="Pause animation"><span class="pause"></span></label>
+<label><input type="radio" name="scene" id="auto" checked autocomplete="off">Auto</label>
+<label class="chap rise"><input type="radio" name="scene" id="one" aria-label="Title">01<span>&nbsp;Title</span></label>
+<label class="chap orbit"><input type="radio" name="scene" id="two" aria-label="Trefoil">02<span>&nbsp;Trefoil</span></label>
+<label class="chap twist"><input type="radio" name="scene" id="three" aria-label="Helix">03<span>&nbsp;Helix</span></label>
+<label class="chap warp"><input type="radio" name="scene" id="four" aria-label="Tunnel">04<span>&nbsp;Tunnel</span></label>
+<label class="chap end"><input type="radio" name="scene" id="five" aria-label="Credits">05<span>&nbsp;Credits</span></label>
+</nav>
+</main>
+</html>
