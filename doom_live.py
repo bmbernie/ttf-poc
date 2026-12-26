@@ -212,15 +212,39 @@ def keyboard(regs):
         content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
     )
     regs.add("prior", "var(--packet)")
-    # Each press drives just its own channel for three game ticks. An OS
-    # repeat refreshes that channel. Multiple arrivals can share a frame.
-    rules = []
+    # Only one key typically auto-repeats. Remember the chord separately
+    # from its short action timers, including across the first repeat delay.
+    regs.add(
+        "gap",
+        "min(42,(round(var(--gap),1) + var(--pulse))*(1 - var(--fresh)))",
+        initial=42,
+    )
+    regs.add(
+        "repeating",
+        "var(--enable)*max(var(--repeat),(1 - var(--fresh))*round(var(--repeating),1))",
+    )
+    members = []
+    rules = [
+        """
+--fresh:min(1,var(--arrivals));
+--same:max(0,1 - abs(var(--digit0) - mod(round(var(--prior),1) - 1,8)));
+--recent:clamp(0,6 - round(var(--gap),1),1);
+--repeat:calc(var(--fresh)*var(--same)*max(var(--recent),(1 - round(var(--repeating),1))*clamp(0,41 - round(var(--gap),1),1)));
+--carry:max(1 - var(--fresh),var(--recent),var(--repeat));"""
+    ]
     for i, key in enumerate("wasdfqe", 1):
         matches = [f"max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)]
+        bit = 1 << (i - 1)
+        opposite = dict(w="s", s="w", a="d", d="a", q="e", e="q").get(key)
+        keep = f"(1 - var(--new{opposite}))" if opposite else "1"
         rules.append(f"""
---life{key}:calc(var(--enable)*max(round(var(--ttl{key}),1),3*max({",".join(matches)})));
+--new{key}:max({",".join(matches)});
+--member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,round(var(--chord),1)/{bit},1),2));
+--life{key}:calc(var(--enable)*var(--member{key})*max(round(var(--ttl{key}),1),3*var(--fresh)));
 --press{key}:min(1,var(--life{key}));""")
+        members.append(f"{bit}*var(--member{key})")
         regs.add(f"ttl{key}", f"max(0,var(--life{key}) - var(--pulse))")
+    regs.add("chord", "var(--enable)*(" + " + ".join(members) + ")")
     regs.css.append("main{" + "".join(rules) + "}")
 
 

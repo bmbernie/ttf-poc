@@ -206,6 +206,27 @@ def verify_browser():
         assert read()["clock"] == clock
         page.keyboard.press("x")
         check(lambda s: s["map"] == 0 and s["clock"] != clock)
+        # With W and D held, Windows may emit only D after its repeat delay.
+        # Both directions of the chord must keep moving and turning together.
+        for first, last in ("wd", "dw"):
+            read = start()
+            check(lambda s: s["clock"] > 1)
+            page.keyboard.down(first)
+            page.keyboard.down(last)
+            check(lambda s: s["chord"] == 9)
+            page.wait_for_timeout(520)
+            before = read()
+            assert before["ang"] == 3 and before["oldY"] < 1600
+            for _ in range(10):
+                page.keyboard.down(last)
+                page.wait_for_timeout(35)
+            page.keyboard.up(last)
+            page.keyboard.up(first)
+            after = stopped()
+            assert after["ang"] >= 10 and after["oldY"] < before["oldY"] - 28, after
+            page.keyboard.press("d")
+            check(lambda s: s["ang"] != after["ang"])
+            assert stopped()["oldY"] == after["oldY"]
         read = start(3712, 896)
         check(lambda s: s["seen"] == 2)
         page.keyboard.press("f")

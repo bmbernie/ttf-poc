@@ -18,7 +18,7 @@ Tap for a short action, or hold to repeat after your system's keyboard delay. Tr
 | M | Pause and show the automap. Press X or a movement key to resume |
 | F5 | Restart |
 
-Keys light up while their actions are active. Each press lasts three game ticks (about 86 ms at full speed). The font encodes up to three recent letters and a repeating sequence number so that another copy of the same letter refreshes the action. The script-free page sees typed letters and system repeats. It cannot see individual key releases. If you hold several keys, the OS may repeat just the last one, so tap the others as needed.
+Keys light up while their actions are active. Each press lasts three game ticks (about 86 ms at full speed). The font encodes up to three recent letters and a repeating sequence number so that another copy of the same letter refreshes the action. The script-free page sees typed letters and system repeats. It cannot see individual key releases. Press the keys together (within about 170 ms) to form a combination. After the keyboard's initial repeat delay, repeats of the last key refresh the entire combination. Releasing only one key may leave the combination active while the other repeats. Release both or tap X to clear it.
 
 ### How the live loop works
 
