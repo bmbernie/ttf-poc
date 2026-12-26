@@ -95,7 +95,13 @@ def verify():
             address = expected["events"] % 8
             visited.add(address)
             expected["word"] = table.rows[address // 4][address % 4]
-            for delay in (120, 200):
+            # A cold Chrome process can still have the initial (zero)
+            # width after 320 ms. Require a real table read before driving
+            # any input. Keep the tighter bound on all subsequent updates.
+            delays = (120, 200)
+            if label == "initial":
+                delays += (200,) * 20
+            for delay in delays:
                 page.wait_for_timeout(delay)
                 props = client.send("CSS.getComputedStyleForNode", {"nodeId": main})[
                     "computedStyle"
