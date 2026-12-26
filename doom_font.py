@@ -93,6 +93,19 @@ def thinker_glyph():
 
 
 def thrust_glyph(sine):
+    # Store only the 2,048-point quarter wave (5x smaller and faster to load).
+    # Reconstruct all 10,240 Doom finesine entries via symmetry plus the exact
+    # 1-LSB differences inherited from the 1993 float-generated table.
+    exceptions = []
+    for idx, val in enumerate(sine):
+        a = idx & 8191
+        q = a & 4095
+        base = sine[4095 - q if q >= 2048 else q]
+        pred = -base if a >= 4096 else base
+        if val != pred:
+            exceptions.append((idx, val - pred))
+    ex_push = " ".join(str(v) for idx, diff in reversed(exceptions) for v in (diff, idx))
+    min_ex = exceptions[0][0] if exceptions else len(sine)
     # cmd * 2048 * trig >> 16 == floor(cmd * trig / 32).
     # Multiply by 2, then FLOOR on the VM's 26.6 grid for signed rounding.
     body = [
@@ -101,21 +114,89 @@ def thrust_glyph(sine):
     ]
     for offset, axis in [(2048, 1), (0, 0)]:
         body += [
-            f"PUSH[] 0 1 RS[] PUSH[] {offset} ADD[] DUP[]",
-            "SVTCA[1] GC[1] PUSH[] 16384 MUL[] SWAP[] SVTCA[0] GC[1] ADD[]",
-            f"PUSH[] 0 RS[] MUL[] FLOOR[] PUSH[] 4096 DIV[] SVTCA[{axis}] SCFS[]",
+            f"PUSH[] 1 RS[] PUSH[] {offset} ADD[] DUP[] PUSH[] 2 SWAP[] WS[]",
+            "PUSH[] 4 CALL[] PUSH[] 3 SWAP[] WS[]",
         ]
-    return glyph([divmod(v, 256) for v in sine], body, 2)
+        if exceptions:
+            body += [
+                f"PUSH[] 2 RS[] PUSH[] {min_ex} GTEQ[] IF[]",
+                f"PUSH[] {ex_push} {len(exceptions)} 5 LOOPCALL[]",
+                "EIF[]",
+            ]
+        body += [
+            f"PUSH[] 0 3 RS[] PUSH[] 0 RS[] MUL[] FLOOR[] PUSH[] 4096 DIV[] SVTCA[{axis}] SCFS[]",
+        ]
+    return glyph([divmod(v, 256) for v in sine[:2048]], body, 2)
 
 
-# CALL 0 emits a texture coordinate in the next point's y coordinate.
-# 0 = cursor, 1 = unsigned 7.16 fraction, 2 = step, 3 = wrap period.
-PIXEL = [
+# Storage layout:
+#   S[0..4] = per-glyph cursor / step / scratch
+#   S[5]    = 65536   (precomputed in prep: span wrap & DIV(x, S[5]) == x >> 10)
+#   S[6]    = 4194304 (2^22, precomputed in prep: DIV(frac, S[6]) == frac >> 16)
+#   S[7]    = 8388608 (2^23, precomputed in prep: column wrap period)
+PREP = [
+    "PUSH[] 5 256 16384 MUL[] WS[]",
+    "PUSH[] 16384 16384 MUL[] DUP[] PUSH[] 6 SWAP[] WS[] DUP[] ADD[] PUSH[] 7 SWAP[] WS[]",
+]
+
+
+def _col_chunk(n):
+    out = []
+    for k in range(n):
+        p_expr = "PUSH[] 0 RS[]" if k == 0 else f"PUSH[] 0 RS[] PUSH[] {k} ADD[]"
+        out.append(f"{p_expr} PUSH[] 2 CINDEX[] PUSH[] 6 RS[] DIV[] SCFS[]")
+        out.append(
+            "PUSH[] 2 RS[] ADD[] DUP[] PUSH[] 7 RS[] GTEQ[] IF[] PUSH[] 7 RS[] SUB[] EIF[]"
+        )
+    out.append(f"PUSH[] 0 DUP[] RS[] PUSH[] {n} ADD[] WS[]")
+    return out
+
+
+def _span_chunk(n):
+    out = []
+    for k in range(n):
+        p_expr = "PUSH[] 0 RS[]" if k == 0 else f"PUSH[] 0 RS[] PUSH[] {k} ADD[]"
+        out.append(
+            f"{p_expr} PUSH[] 3 CINDEX[] PUSH[] 5 RS[] DIV[] PUSH[] 3 CINDEX[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]"
+        )
+        out.append(
+            "PUSH[] 4 RS[] ADD[] DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] SWAP[] PUSH[] 1 ADD[] SWAP[] EIF[]"
+        )
+        out.append(
+            "SWAP[] PUSH[] 3 RS[] ADD[] DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] EIF[] SWAP[]"
+        )
+    out.append(f"PUSH[] 0 DUP[] RS[] PUSH[] {n} ADD[] WS[]")
+    return out
+
+
+# FDEF 0 / 2: column stepping (16 pixels / 1 pixel); stack holds frac, S[2]=step.
+# FDEF 1 / 3: span stepping (16 pixels / 1 pixel); stack holds (x, y), S[3]=dx, S[4]=dy.
+# FDEF 4: quarter-wave sine lookup from 2,048 outline points; stack: idx -> val.
+# FDEF 5: apply one exact 1-LSB exception (diff, ex_idx) to S[3] if ex_idx == S[2].
+FPGM = [
     "PUSH[] 0 FDEF[]",
-    "PUSH[] 0 RS[] PUSH[] 1 RS[] PUSH[] 16384 DIV[] PUSH[] 16384 DIV[] SCFS[]",
-    "PUSH[] 0 DUP[] RS[] PUSH[] 1 ADD[] WS[]",
-    "PUSH[] 1 DUP[] RS[] PUSH[] 2 RS[] ADD[]",
-    "DUP[] PUSH[] 3 RS[] GTEQ[] IF[] PUSH[] 3 RS[] SUB[] EIF[] WS[]",
+    *_col_chunk(16),
+    "ENDF[]",
+    "PUSH[] 1 FDEF[]",
+    *_span_chunk(16),
+    "ENDF[]",
+    "PUSH[] 2 FDEF[]",
+    *_col_chunk(1),
+    "ENDF[]",
+    "PUSH[] 3 FDEF[]",
+    *_span_chunk(1),
+    "ENDF[]",
+    "PUSH[] 4 FDEF[]",
+    # Wrap idx >= 8192 into 0..8191, record sign in S[4] (1 if >= 4096 else 0).
+    "DUP[] PUSH[] 8192 GTEQ[] IF[] PUSH[] 8192 SUB[] EIF[]",
+    "DUP[] PUSH[] 4096 GTEQ[] IF[] PUSH[] 4096 SUB[] PUSH[] 4 1 WS[] ELSE[] PUSH[] 4 0 WS[] EIF[]",
+    "DUP[] PUSH[] 2048 GTEQ[] IF[] PUSH[] 4095 SWAP[] SUB[] EIF[]",
+    "DUP[] SVTCA[1] GC[1] PUSH[] 16384 MUL[] SWAP[] SVTCA[0] GC[1] ADD[]",
+    "PUSH[] 4 RS[] IF[] NEG[] EIF[]",
+    "ENDF[]",
+    "PUSH[] 5 FDEF[]",
+    # stack: ..., diff, ex_idx -> pops both; if ex_idx == S[2]: S[3] += diff * 4 (in 26.6)
+    "PUSH[] 2 RS[] EQ[] IF[] DUP[] ADD[] DUP[] ADD[] PUSH[] 3 DUP[] RS[] ROLL[] ADD[] WS[] ELSE[] POP[] EIF[]",
     "ENDF[]",
 ]
 
@@ -129,46 +210,41 @@ def column_glyph():
         [(i, 0) for i in range(200)],
         [
             "PUSH[] 1 MAX[] PUSH[] 200 MIN[] PUSH[] 4 SWAP[] WS[]",
-            "PUSH[] 4096 MUL[] PUSH[] 5 SWAP[] WS[]",
+            "PUSH[] 4096 MUL[] PUSH[] 1 SWAP[] WS[]",
             f"{join} PUSH[] 2 SWAP[] WS[] {join}",
-            "PUSH[] 2 RS[] PUSH[] 5 RS[] MUL[] ADD[]",
-            "PUSH[] 3 16384 16384 MUL[] DUP[] ADD[] WS[]",
+            "PUSH[] 2 RS[] PUSH[] 1 RS[] MUL[] ADD[]",
             # Positive and negative starting positions repeat every 2^23.
-            "DUP[] PUSH[] 0 LT[] IF[] PUSH[] 3 RS[] PUSH[] 8192 MUL[] ADD[] EIF[]",
+            "DUP[] PUSH[] 0 LT[] IF[] PUSH[] 7 RS[] PUSH[] 8192 MUL[] ADD[] EIF[]",
             "DUP[] PUSH[] 16384 DIV[] PUSH[] 32767 1 ADD[] DIV[] FLOOR[]",
-            "PUSH[] 16384 MUL[] PUSH[] 32767 1 ADD[] MUL[] SUB[] PUSH[] 1 SWAP[] WS[]",
-            "SVTCA[0] PUSH[] 0 0 WS[] PUSH[] 4 RS[] PUSH[] 0 LOOPCALL[]",
+            "PUSH[] 16384 MUL[] PUSH[] 32767 1 ADD[] MUL[] SUB[]",
+            "SVTCA[0] PUSH[] 0 0 WS[]",
+            # q = count // 16 = DIV(count, 1024), rem = count - q * 16
+            "PUSH[] 4 RS[] DUP[] PUSH[] 1024 DIV[] DUP[] PUSH[] 1 SWAP[] WS[] PUSH[] 1024 MUL[] SUB[] PUSH[] 4 SWAP[] WS[]",
+            "PUSH[] 1 RS[] DUP[] IF[] PUSH[] 0 LOOPCALL[] ELSE[] POP[] EIF[]",
+            "PUSH[] 4 RS[] DUP[] IF[] PUSH[] 2 LOOPCALL[] ELSE[] POP[] EIF[]",
+            "POP[]",
         ],
         6,
     )
 
 
-# CALL 1 reproduces Doom's packed 6.10 span stepping, including the
-# carry from the low (y) word to the high (x) word.
-# Cells 1..4 = x, y, dx, dy. Cell 5 = 65536. Cell 6 = length.
-FLAT = [
-    "PUSH[] 1 FDEF[]",
-    "PUSH[] 0 RS[] PUSH[] 1 RS[] PUSH[] 16384 DIV[] PUSH[] 256 DIV[]",
-    "PUSH[] 2 RS[] PUSH[] 1024 DIV[] FLOOR[] ADD[] SCFS[]",
-    "PUSH[] 0 DUP[] RS[] PUSH[] 1 ADD[] WS[]",
-    "PUSH[] 2 DUP[] RS[] PUSH[] 4 RS[] ADD[]",
-    "DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[]",
-    "PUSH[] 1 DUP[] RS[] PUSH[] 1 ADD[] WS[] EIF[] WS[]",
-    "PUSH[] 1 DUP[] RS[] PUSH[] 3 RS[] ADD[]",
-    "DUP[] PUSH[] 5 RS[] GTEQ[] IF[] PUSH[] 5 RS[] SUB[] EIF[] WS[]",
-    "ENDF[]",
-]
-
-
 def span_glyph():
-    body = ["PUSH[] 1 MAX[] PUSH[] 320 MIN[] PUSH[] 6 SWAP[] WS[]"]
-    for cell in range(4, 0, -1):
-        body.append(f"PUSH[] 16384 MUL[] ADD[] PUSH[] {cell} SWAP[] WS[]")
-    body += [
-        "SVTCA[0] PUSH[] 0 0 WS[] PUSH[] 5 256 16384 MUL[] WS[]",
-        "PUSH[] 6 RS[] PUSH[] 1 LOOPCALL[]",
-    ]
-    return glyph([(i, 0) for i in range(320)], body, 9)
+    return glyph(
+        [(i, 0) for i in range(320)],
+        [
+            "PUSH[] 1 MAX[] PUSH[] 320 MIN[] PUSH[] 1 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 4 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 3 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 2 SWAP[] WS[]",
+            "PUSH[] 16384 MUL[] ADD[] PUSH[] 2 RS[]",
+            "SVTCA[0] PUSH[] 0 0 WS[]",
+            "PUSH[] 1 RS[] DUP[] PUSH[] 1024 DIV[] DUP[] PUSH[] 2 SWAP[] WS[] PUSH[] 1024 MUL[] SUB[] PUSH[] 1 SWAP[] WS[]",
+            "PUSH[] 2 RS[] DUP[] IF[] PUSH[] 1 LOOPCALL[] ELSE[] POP[] EIF[]",
+            "PUSH[] 1 RS[] DUP[] IF[] PUSH[] 3 LOOPCALL[] ELSE[] POP[] EIF[]",
+            "POP[] POP[]",
+        ],
+        9,
+    )
 
 
 def numbers(path, field):
@@ -215,11 +291,23 @@ def make_font(payload):
     fb.setupFvar([(f"ARG{i}", -1, 0, 1, f"Argument {i}") for i in range(9)], [])
     fb.setupGvar({k: [] for k in glyphs})
     f = fb.font
+    fpgm_prog = program(FPGM)
+    prep_prog = program(PREP)
     f["fpgm"] = newTable("fpgm")
-    f["fpgm"].program = program(PIXEL + FLAT)
+    f["fpgm"].program = fpgm_prog
+    f["prep"] = newTable("prep")
+    f["prep"].program = prep_prog
+    gasp = newTable("gasp")
+    gasp.version = 1
+    gasp.gaspRange = {0xFFFF: 0x000F}
+    f["gasp"] = gasp
     m = f["maxp"]
-    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 7, 24, 2
-    m.maxSizeOfInstructions = max(len(glyphs[k].program.getBytecode()) for k in "DMRST")
+    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 8, 96, 6
+    m.maxSizeOfInstructions = max(
+        len(fpgm_prog.getBytecode()),
+        len(prep_prog.getBytecode()),
+        *(len(glyphs[k].program.getBytecode()) for k in "DMRST"),
+    )
     f["head"].flags |= 4
     f["head"].created = f["head"].modified = build_timestamp()
     for tag, data in payload.items():
@@ -338,9 +426,9 @@ def source_zip():
         sources[name] = (ROOT / "doom" / name).read_bytes().replace(b"\r\n", b"\n")
     sources["UPSTREAM"] = f"{UPSTREAM}\n{REV}\n".encode()
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as archive:
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, data in sorted(sources.items()):
-            archive.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)
+            archive.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED, compresslevel=9)
     return out.getvalue()
 
 
