@@ -200,7 +200,7 @@ def encode(font):
 # The later set wins when a quick tap begins and ends in one animation
 # sample. Blur clears the hold even if the page misses a key release.
 KEY_SENSOR = event_values([("keys.keypress", 1), ("keys.keyup;keys.blur", 0)])
-RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur")
+RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur", duration=0.30)
 COUNT_SENSOR = event_counter("releaseStage", "keys.keyup", "keys.keydown;keys.blur", 7)
 PHASE_SENSOR = event_phase("releasePhase", "keys.keyup", range(8))
 CADENCE_SENSOR = event_window(
@@ -209,6 +209,36 @@ CADENCE_SENSOR = event_window(
 # Space activates a native button. Its click coincides with keyup, while
 # a pointer click follows mouseup. Keep mouse fire independent of Space.
 SENSORS = {
+    # Page keys scroll different ancestors. Their scrollend events
+    # identify releases while the editable text stream continues.
+    "upScroll": event_ramp("pageUp.scroll", duration=0.16),
+    "downScroll": event_ramp("pageDown.scroll", duration=0.16),
+    "scrollEnd": event_ramp(
+        "pageUp.scrollend;pageDown.scrollend;keys.blur", duration=0.18
+    ),
+    # Remember the keyboard origin even when a letter arrives before
+    # Chrome emits the first scroll. Wheel gestures use the same ancestors.
+    "keyboardScroll": event_values(
+        [
+            ("keys.keydown", 1),
+            (
+                "pageUp.wheel;pageDown.wheel;keys.blur;pageUp.scrollend;pageDown.scrollend",
+                0,
+            ),
+        ]
+    ),
+    "endPhase": event_phase(
+        "pageStop", "pageUp.scrollend;pageDown.scrollend", range(8)
+    ),
+    "nonText": event_values(
+        [
+            ("keys.keydown", 1),
+            (
+                "keys.keypress;keys.input;keys.blur;pageUp.scrollend;pageDown.scrollend;pageUp.wheel",
+                0,
+            ),
+        ]
+    ),
     "held": KEY_SENSOR,
     "release": RELEASE_SENSOR,
     "releases": COUNT_SENSOR,
@@ -228,7 +258,7 @@ def keyboard(regs):
     regs.add(
         "rawCmd",
         overlay=True,
-        content='<button type="button" id="keys" autofocus contenteditable="plaintext-only" spellcheck="false" aria-label="Game controls"></button>',
+        content='<details class="holder"><summary id="keys" autofocus contenteditable="plaintext-only" spellcheck="false" aria-label="Game controls"></summary></details>',
     )
     # Sample the width one layout later to align it with SMIL events.
     regs.add("cmd", "round(var(--rawCmd),1)")
@@ -246,6 +276,16 @@ def keyboard(regs):
     regs.add("lastCount", "var(--releases)")
     # A blur and refocus can both happen while rendering is suspended.
     regs.add("lastBlur", "var(--blurPhase)")
+    # Scrolling begins asynchronously. Re-arm both containers only after
+    # the reset scroll has settled. A wheel alone cannot start movement.
+    regs.add("priorEnd", "var(--endPhase)")
+    regs.add("lastNav", "var(--nav)")
+    regs.add("waiting", "var(--defer)")
+    for direction in ("up", "down"):
+        regs.add(
+            direction + "Held",
+            f"var(--navEnabled)*max(round(var(--{direction}Held),1),round(var(--keyboardScroll),1)*min(1,round(var(--{direction}Scroll),1)))",
+        )
     # The keyboard provides press identities but anonymous releases. Give
     # each held key a priority. Pressing a second key pushes it, releasing
     # it reveals the previous action indefinitely. Auto-repeat never pushes.
@@ -259,7 +299,17 @@ def keyboard(regs):
 --lostFocus:min(1,abs(round(var(--blurPhase),1) - round(var(--lastBlur),1)));
 --spaceUp:calc(round(var(--keyOrigin),1)*min(1,abs(round(var(--activated),1) - round(var(--priorClick),1))));
 --rawUps:max(mod(round(var(--upPhase),1) - round(var(--lastUpPhase),1),8),round(var(--releases),1) - round(var(--lastCount),1));
---ups:max(0,max(var(--rawUps),clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1)) - var(--spaceUp));
+--anonymous:max(0,max(var(--rawUps),clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1)) - var(--spaceUp));
+--resetScroll:max(var(--pageEnd),min(1,round(var(--scrollEnd),1)));
+--nav:clamp(0,round(var(--nonText),1),1);
+--navStart:max(var(--nav),round(var(--lastNav),1));
+--navEnabled:calc(var(--focused)*var(--playing)*(1 - var(--lostFocus))*(1 - var(--map))*(1 - var(--resetScroll))*(1 - var(--fresh)*(1 - min(1,var(--digit0)))));
+--paging:max(round(var(--upHeld),1),round(var(--downHeld),1));
+--pageEnd:min(1,abs(round(var(--endPhase),1) - round(var(--priorEnd),1)));
+--unmatched:max(0,var(--anonymous) + round(var(--waiting),1) - var(--pageEnd));
+--movingScroll:min(1,round(max(var(--upScroll),var(--downScroll)),1));
+--defer:calc((1 - var(--resetScroll))*max(var(--navStart),var(--paging))*min(1,var(--unmatched))*clamp(0,round(var(--release),1) - 1050*(1 - var(--movingScroll)),1));
+--ups:calc(var(--unmatched) - var(--defer));
 --edge:min(1,var(--ups));
 --lead:mod(var(--pr) - 1,8);
 --repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,round(var(--chord),1)));
@@ -286,10 +336,10 @@ def keyboard(regs):
     # extra action and restore the repeating key, preserving older holds.
     rules.append(f"""
 --top:max({",".join(f"round(var(--order{k}),1)" for k in ACTIONS)});
---swap:max({",".join(swaps)});
+--swap:calc({" + ".join(swaps)});
 --alreadyHeld:max({",".join(f"var(--new{k})*var(--old{k})" for k in ACTIONS)});
---tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--alreadyHeld))*(1 - round(var(--retired),1)));
---drop:max(0,max(var(--ups),var(--edge)) - max(var(--tap),var(--swap),round(var(--retired),1)));
+--tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - min(1,var(--swap)))*(1 - var(--alreadyHeld))*(1 - min(1,round(var(--retired),1))));
+--drop:max(0,var(--ups) - var(--tap) - var(--swap) - round(var(--retired),1));
 --reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
 --fast:clamp(0,round(max(var(--cadence),var(--lastCadence)),1) - 1,1);
 --batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
@@ -321,7 +371,7 @@ def keyboard(regs):
     )
     regs.add(
         "retired",
-        "var(--enable)*(1 - var(--edge))*max(var(--swap),round(var(--retired),1))",
+        "var(--enable)*clamp(0,var(--swap) + round(var(--retired),1) - var(--ups),3)",
     )
     for i, key in enumerate(ACTIONS, 1):
         keep = f"(1 - var(--new{OPPOSITE[key]}))" if key in OPPOSITE else "1"
@@ -457,7 +507,7 @@ def combat(level, art, regs):
     sx, sy = level.xy(level.spawn)
     regs.add(
         "started",
-        f"max(round(var(--started),1),var(--firing),var(--enable),min(1,hypot(var(--px) - {sx},var(--py) - {sy})))",
+        f"max(round(var(--started),1),var(--firing),var(--enable),var(--paging),min(1,hypot(var(--px) - {sx},var(--py) - {sy})))",
     )
 
     def sprite(t, key, opacity="1", actor=None):
@@ -689,6 +739,18 @@ def build():
         "space",
         "rawUps",
         "lostFocus",
+        "anonymous",
+        "resetScroll",
+        "nav",
+        "navStart",
+        "navEnabled",
+        "paging",
+        "pageEnd",
+        "unmatched",
+        "movingScroll",
+        "defer",
+        "forward",
+        "backward",
         "use",
         "packet",
         "p1",

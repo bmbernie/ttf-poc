@@ -452,7 +452,132 @@ def verify_signals(page, start, client):
     print("Passed six tab switches with releases on the other tab.", flush=True)
 
 
-def verify_browser(switches=False, actions=False, signals=False):
+def verify_navigation(page, start):
+    """Observe actual keyups as well as the camera. The game stays offline."""
+
+    def expect(stack="", motion=None, **extra):
+        expected = {
+            "upHeld": int(motion == "PageUp"),
+            "downHeld": int(motion == "PageDown"),
+            "chord": sum(1 << "wasdfqe".index(k) for k in stack),
+            **extra,
+        }
+        for delay in (145, 110, 150, 215, 220):
+            page.wait_for_timeout(delay)
+            state = read()
+            if all(state[k] == v for k, v in expected.items()):
+                return state
+        raise AssertionError(
+            (
+                stack,
+                motion,
+                expected,
+                {
+                    k: state[k]
+                    for k in (
+                        *expected,
+                        "cmd",
+                        "waiting",
+                        "nav",
+                        "resetScroll",
+                        "upScroll",
+                        "downScroll",
+                        "scrollEnd",
+                        "retired",
+                    )
+                },
+            )
+        )
+
+    for motion in ("PageUp", "PageDown"):
+        for first in (True, False):
+            for first_up in (True, False):
+                read = start()
+                initial = expect()
+                if first:
+                    page.keyboard.down(motion)
+                    expect("", motion)
+                    page.keyboard.down("d")
+                else:
+                    page.keyboard.down("d")
+                    expect("d")
+                    page.keyboard.down(motion)
+                both = expect("d", motion)
+                moving = expect("d", motion)
+                assert (moving["oldY"] - initial["oldY"]) * (
+                    1 if motion == "PageDown" else -1
+                ) > 0
+                assert moving["ang"] != both["ang"]
+                if first_up:
+                    page.keyboard.up(motion)
+                    expect("d")
+                    expect("d")
+                    page.keyboard.up("d")
+                else:
+                    page.keyboard.up("d")
+                    expect("", motion)
+                    expect("", motion)
+                    page.keyboard.up(motion)
+                expect()
+                expect()
+        for gap in (0, 30, 70):
+            read = start()
+            page.keyboard.down(motion)
+            page.wait_for_timeout(gap)
+            page.keyboard.down("a")
+            expect("a", motion)
+            page.keyboard.up(motion)
+            expect("a")
+            page.keyboard.up("a")
+            expect()
+        read = start()
+        page.keyboard.down("a")
+        expect("a")
+        for repeats in (0, 7, 0, 4):
+            page.keyboard.down(motion)
+            if repeats:
+                expect("a", motion)
+                for _ in range(repeats):
+                    page.keyboard.down(motion)
+                    page.wait_for_timeout(35)
+            page.keyboard.up(motion)
+            page.wait_for_timeout(420)
+            expect("a")
+        page.keyboard.up("a")
+        expect()
+        print(
+            f"Passed {motion} in both press and release orders, taps and repeats.",
+            flush=True,
+        )
+
+    read = start()
+    initial = expect()
+    page.mouse.move(410, 310)
+    for delta in (260, -260):
+        page.mouse.wheel(0, delta)
+        for _ in range(3):
+            expect(oldY=initial["oldY"])
+    print("Passed wheel isolation.", flush=True)
+
+    for old, new in (("wa", "sd"), ("sd", "wa"), ("waq", "sde"), ("sde", "waq")):
+        for release in (old, old[::-1]):
+            read = start()
+            for i, key in enumerate(old):
+                page.keyboard.down(key)
+                expect(old[: i + 1])
+            for i, key in enumerate(new):
+                page.keyboard.down(key)
+                expect(old[i + 1 :] + new[: i + 1], retired=i + 1)
+            for i, key in enumerate(release):
+                page.keyboard.up(key)
+                expect(new, retired=len(old) - i - 1)
+            for i, key in enumerate(new[::-1]):
+                page.keyboard.up(key)
+                expect(new[: len(new) - 1 - i])
+    print("Passed eight overlapping two- and three-axis reversals.", flush=True)
+
+
+def verify_browser(switches=False, actions=False, signals=False, navigation=False):
     from playwright.sync_api import sync_playwright
 
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -520,6 +645,10 @@ def verify_browser(switches=False, actions=False, signals=False):
                     return read
             raise AssertionError("Game did not settle on the idle input")
 
+        if navigation:
+            verify_navigation(page, ready)
+            browser.close()
+            return
         if signals:
             verify_signals(page, ready, client)
             browser.close()
@@ -696,3 +825,5 @@ if __name__ == "__main__":
         verify_browser(actions=True)
     if "--signals" in sys.argv:
         verify_browser(signals=True)
+    if "--navigation" in sys.argv:
+        verify_browser(navigation=True)
