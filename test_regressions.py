@@ -36,6 +36,21 @@ def run_in_ft(version, code):
 
 
 class TestLiveDiagnostics(unittest.TestCase):
+    def test_internal_registers_stay_out_of_scene(self):
+        from doom_live import scope_registers
+        from font_state import Registers
+
+        regs = Registers()
+        regs.add("clock", "var(--tick)")
+        regs.add("tick", "1")
+        regs.add("eye", "1")
+        view = ".world{top:calc(1px * var(--eye))}" + "".join(regs.html)
+        css = scope_registers(regs.style(), view)
+        for name, inherited in (("clock", "false"), ("tick", "true"), ("eye", "true")):
+            self.assertIn(
+                f'@property --{name}{{syntax:"<number>";inherits:{inherited}', css
+            )
+
     def test_instrumentation_stays_in_private_copy(self):
         from debug_live import instrument
 

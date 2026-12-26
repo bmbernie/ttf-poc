@@ -45,6 +45,8 @@ Four vertical doors block movement and line of fire until raised. Doors stay ope
 
 This is a partial E1M1 implementation with simplified weapon, damage, enemy and pickup rules. It has no sound. The browser runs no JavaScript, WebAssembly, native Doom code or TrueType hinting program for the game logic. Use the Windows player below for doomgeneric and other supported WADs.
 
+The player can step up 24 map units and drop from higher open ledges. Solid walls and gaps with less than 56 units of headroom block both directions. The camera catches up to the new floor over several ticks. Collision checks always use the actual floor height.
+
 ### Reuse the state machine
 
 [font_state.py](font_state.py) has no dependency on Doom or a WAD. Its Python builders emit a TrueType font and declarative HTML and CSS. [verify_font_state.py](verify_font_state.py) builds a standalone example with a six-event history, a four-state machine and a separate lookup that maps the latest three event bits to eight arbitrary numbers.
@@ -64,6 +66,7 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     uv pip install playwright==1.66.1
     python verify_font_state.py
     python verify_doom_live.py --browser
+    python verify_doom_live.py --profile
     python verify_doom_live.py --switches --actions --signals --navigation
 
 `--switches` checks the camera through 24 turn reversals and the return to straight walking. It also tests six batched repeats with direction changes, 54 movement and fire combinations including idle, and 108 reversals with only the newest key repeating.
@@ -79,7 +82,9 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     python probe_dom.py
     python probe_dom.py --control editable-button --trace "w Space d -d -Space -w click blur"
 
-The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
+The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They walk the west stairs in both directions at the centre and edge, then check the drop from the landing. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
+
+`--profile` traces a 4.5-second turn on the west landing in offline Chrome. It reports main-thread frame intervals and the time spent updating styles, laying out elements and painting. Run it separately from other browser tests to compare builds under similar load.
 
 ### Capture and replay a control bug
 
@@ -89,13 +94,15 @@ With the live page built and Playwright installed, run [Debug-Hangar.cmd](Debug-
 
 Captures stay in the Git-ignored `.doomtype/diagnostics/` directory. Each JSON file includes the build hash, Chrome version, control timing and sampled registers. During play, `live.json` shows the current status. Delete the trace files when you are finished with them.
 
+While a control is held, the recorder also saves frame gaps of at least 150 ms and movement that leaves the player stationary for 650 ms. These reports include the proposed and accepted positions, floor and camera heights, door blocking, step rejection and the longest frame interval since the last sample. Walking into a wall intentionally can trigger a report. These reports share a 10-second cooldown.
+
     python verify_doom_live.py --replay latest
     python verify_doom_live.py --replay all
     python verify_doom_live.py --replay .doomtype/diagnostics/trace-example.json
     python verify_doom_live.py --diagnostics
     python -m unittest test_regressions
 
-`latest` selects the newest automatic capture and `all` checks every automatic capture, reporting all failures together. Use a specific filename for manual captures. Replay sends the last control sequence with its recorded timing to offline Chrome with JavaScript disabled. It keeps the player alive and compares the settled actions with the expected controls. It starts from a fresh editor and cannot reproduce a previous caret position or guarantee that Chrome batches the same events together. For example, a W press and D release 4 ms apart can still look like a quick W tap.
+`latest` selects the newest control mismatch and `all` checks every control mismatch, reporting all failures together. Both skip frame and collision reports. Use a specific filename for manual captures. Replay sends the last control sequence with its recorded timing to offline Chrome with JavaScript disabled. It keeps the player alive and compares the settled actions with the expected controls. It starts from a fresh editor and cannot reproduce a previous caret position or guarantee that Chrome batches the same events together. For example, a W press and D release 4 ms apart can still look like a quick W tap.
 
 `--diagnostics` forces a spurious D in a temporary copy, verifies automatic and manual recording and replays the saved input against the regular build. The WAD-free unit suite checks the page isolation, timing, held keys, focus boundaries and control filtering.
 

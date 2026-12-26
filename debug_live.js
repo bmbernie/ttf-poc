@@ -15,7 +15,7 @@
   const actions = [..."wasdfqe"];
   const controls = [...actions, "Space", "PageUp", "PageDown", "Mouse"];
   const opposite = {w:"s", s:"w", a:"d", d:"a", q:"e", e:"q"};
-  const fields = ("clock oldX oldY ang cmd rawCmd prior chord held release releases " +
+  const fields = ("clock oldX oldY oldZ eyeZ newX newY cell ok blocked tooHigh ang cmd rawCmd prior chord held release releases " +
     "upPhase ups edge retired arrivals inset lastKey repeat cadence candidate pending lastDrop " +
     "reassert confirm remove waiting upHeld downHeld space mouse focused map playing " +
     "blurPhase scrollEnd forward backward").split(" ");
@@ -30,6 +30,7 @@
   };
   let issue = "", since = 0, captured = false;
   let lastSample = -100, lastStatus = -1000, saved = 0, error = false;
+  let lastFrame = 0, longestFrame = 0, lastMotion = 0, lastIncident = -10000;
   let active = document.hasFocus() && document.activeElement === field;
   function send(kind, data) {
     window.hangarDiagnostic(kind, JSON.stringify(data)).then(ok => {
@@ -48,9 +49,13 @@
     if (!active) return;
     events.push({t:now(), type:"blur", before:[...held]});
     active = false;
+    status.textContent = "Paused";
     held.clear();
     intended.clear();
     issue = "";
+    captured = false;
+    send("status", {t:now(), mode:"Paused", saved, physical:[], observed:[]});
+    lastFrame = longestFrame = lastMotion = 0;
   }
   field.addEventListener("focus", () => { active = true; });
   field.addEventListener("blur", reset);
@@ -91,8 +96,13 @@
   function sample() {
     requestAnimationFrame(sample);
     const t = now();
+    if (!active) return;
+    if (lastFrame) longestFrame = Math.max(longestFrame, t - lastFrame);
+    lastFrame = t;
     if (t - lastSample < 30) return;
     lastSample = t;
+    const frameMs = longestFrame;
+    longestFrame = 0;
     const state = {};
     for (const name of fields)
       state[name] = Math.round(parseFloat(style.getPropertyValue("--" + name))) || 0;
@@ -100,7 +110,8 @@
     for (const [k, prop] of [["Space","space"], ["PageUp","upHeld"], ["PageDown","downHeld"], ["Mouse","mouse"]])
       if (state[prop]) observed.push(k);
     const physical = [...held], expected = [...intended];
-    if (active && state.focused) samples.push({t, physical, expected, observed, state});
+    const previous = samples.at(-1)?.state;
+    if (state.focused) samples.push({t, frameMs, physical, expected, observed, state});
     trim(samples,t);
     const enabled = active && state.focused && state.playing && !state.map;
     const extra = observed.filter(k => !intended.has(k));
@@ -116,7 +127,17 @@
       captured = true;
       save(extra.length ? "extra action" : "missing action");
     }
-    const mode = error ? "Save failed" : !active ? "Paused" : captured ? "Mismatch" : "Watching";
+    const moving = state.forward !== state.backward || state.pressq !== state.presse;
+    if (!enabled || !moving || !lastMotion ||
+        previous?.oldX !== state.oldX || previous?.oldY !== state.oldY) lastMotion = t;
+    // Keep performance and collision reports separate from key replay.
+    // A player can intentionally lean on a wall, so limit repeat reports.
+    if (enabled && physical.length && !issue && t - lastIncident >= 10000 &&
+        (frameMs >= 150 || t - lastMotion >= 650)) {
+      lastIncident = t;
+      save(frameMs >= 150 ? "frame stall" : "blocked movement");
+    }
+    const mode = error ? "Save failed" : captured ? "Mismatch" : "Watching";
     const update = (el, text) => { if (el.textContent !== text) el.textContent = text; };
     update(actual, label(physical));
     update(game, label(observed));
@@ -125,7 +146,8 @@
       bar.classList.toggle("alert", captured || error);
     if (t - lastStatus >= 750) {
       lastStatus = t;
-      send("status", {t, mode, saved, physical, observed, x:state.oldX, y:state.oldY, heading:state.ang});
+      send("status", {t, mode, saved, physical, observed, frameMs,
+        x:state.oldX, y:state.oldY, floor:state.oldZ - 1024, heading:state.ang});
     }
   }
   requestAnimationFrame(sample);

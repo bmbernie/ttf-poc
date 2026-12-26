@@ -2,6 +2,7 @@
 
 import io
 import math
+import re
 from base64 import b64encode
 
 from fontTools.colorLib.builder import buildCOLR, buildCPAL
@@ -10,7 +11,7 @@ from fontTools.ttLib.tables.otBase import USE_HARFBUZZ_REPACKER
 from PIL import Image, ImageDraw
 
 from build import build_timestamp
-from doom_level import Level, name
+from doom_level import MAX_STEP_UP, Level, name
 from doom_web import ROOT, WAD, Art
 from font_state import (
     EM,
@@ -311,8 +312,9 @@ def keyboard(regs):
 --unmatched:max(0,var(--anonymous) + round(var(--waiting),1) - var(--pageEnd));
 --movingScroll:min(1,round(max(var(--upScroll),var(--downScroll)),1));
 /* Before the first scroll, allow the full release ramp for Chrome to
-   dispatch it. Once scrolling has started, keep the shorter idle grace. */
---defer:calc((1 - var(--resetScroll))*max(var(--navStart),var(--paging))*min(1,var(--unmatched))*clamp(0,round(var(--release),1) - 1050*var(--paging)*(1 - var(--movingScroll)),1));
+   dispatch it. Only defer when there is a held action to protect. A
+   stray navigation release must not cancel a later press from idle. */
+--defer:calc((1 - var(--resetScroll))*max(var(--navStart),var(--paging))*min(1,var(--unmatched),var(--top))*clamp(0,round(var(--release),1) - 1050*var(--paging)*(1 - var(--movingScroll)),1));
 --ups:calc(var(--unmatched) - var(--defer));
 --edge:min(1,var(--ups));
 --lead:round(var(--lastKey),1);
@@ -428,7 +430,9 @@ def controls(level):
     regs.mapped("ang", HEADING, row="1 + var(--turn)")
     regs.add("oldX", "var(--px)", scale=4, initial=x)
     regs.add("oldY", "var(--py)", scale=4, initial=y)
-    regs.add("oldZ", "var(--pz)", initial=1024)
+    # Zero means that the first floor lookup has not arrived yet.
+    regs.add("oldZ", "var(--pz)")
+    regs.add("eyeZ", "var(--eye)")
     regs.add("newX", "var(--nx)", scale=4, initial=x)
     regs.add("newY", "var(--ny)", scale=4, initial=y)
     for key, flag in (("cell", 0), ("seen", 1)):
@@ -727,6 +731,22 @@ def automap(level, art):
     return f"--mx:calc(({_num(x0)} + var(--px)*{_num(scale, 6)})*100cqw/320);--my:calc(({_num(y0)} + var(--py)*{_num(scale, 6)})*100cqw/320)"
 
 
+def scope_registers(style, descendants):
+    """Only propagate values read by the view or a feedback bus.
+
+    A change to an inherited register can invalidate styles on every wall,
+    floor and sprite, even for an internal counter such as the clock.
+    """
+    exported = set(re.findall(r"var\(\s*--([\w-]+)", descendants))
+
+    def scope(match):
+        if match[1] in exported:
+            return match[0]
+        return match[0].replace("inherits:true", "inherits:false")
+
+    return re.sub(r"@property --([\w-]+)\{[^}]+\}", scope, style)
+
+
 def build():
     level = Level(WAD)
     art = Art(level.wad)
@@ -764,6 +784,14 @@ def build():
         "phase",
         "previous",
         "arrivals",
+        "tail",
+        "middle",
+        "oldest",
+        "priorTail",
+        "sameTail",
+        "single",
+        "inserted",
+        "latest",
         "digit0",
         "digit1",
         "digit2",
@@ -791,9 +819,11 @@ def build():
         "enable",
         "blocked",
         "ok",
+        "tooHigh",
         "px",
         "py",
         "pz",
+        "eye",
         "nx",
         "ny",
         "gx",
@@ -866,10 +896,10 @@ def build():
     logic = machine(level, art, codes)
     logic.save(ROOT / "DoomType-Live.ttf")
     for k, v in {
-        "REGS": regs.style(),
         "BUS": "".join(regs.html),
         "KEYS": regs.overlay,
         "STEP": str(level.step),
+        "MAX_STEP_UP": str(MAX_STEP_UP),
         "WORLD": world + sprites,
         "COMBAT": rules,
         "MAP": map_style,
@@ -877,6 +907,8 @@ def build():
         "MACHINE": encode(logic),
     }.items():
         page = page.replace("{{" + k + "}}", v)
+    _, descendants = page.split("/* View */")
+    page = page.replace("{{REGS}}", scope_registers(regs.style(), descendants))
     for c, k in codes.items():
         page = page.replace("@" + k + "@", chr(c))
     (ROOT / "doom-live.html").write_text(page, encoding="utf8")

@@ -6,7 +6,7 @@ import re
 import sys
 from base64 import b64decode
 from collections import deque
-from itertools import product
+from itertools import pairwise, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -14,6 +14,7 @@ from time import monotonic
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
+from doom_level import MAX_STEP_UP
 from doom_live import EM, ROOT, SENSORS, WAD, Level
 
 PAGE = ROOT / "doom-live.html"
@@ -106,8 +107,9 @@ def verify_font():
     todo = deque(seen)
     while todo:
         x, y = todo.popleft()
+        highest = level.grid.getpixel((x, y)) + MAX_STEP_UP
         for point in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-            if point not in seen and level.grid.getpixel(point):
+            if point not in seen and 0 < level.grid.getpixel(point) <= highest:
                 seen.add(point)
                 todo.append(point)
     u, v = level.cell(level.switches[0])
@@ -630,15 +632,22 @@ def verify_diagnostics():
             status.filter(has_text="Watching").wait_for(timeout=5000)
             page.keyboard.press("z")
             page.wait_for_timeout(250)
+            page.add_style_tag(content="main{--blocked:1!important}")
             page.keyboard.down("w")
             page.locator("#game").filter(has_text="W").wait_for(timeout=5000)
-            page.add_style_tag(content="main{--pressd:1!important}")
             status.filter(has_text="1 saved").wait_for(timeout=5000)
-            page.keyboard.press("x")
+            page.add_style_tag(content="main{--pressd:1!important}")
             status.filter(has_text="2 saved").wait_for(timeout=5000)
+            page.keyboard.press("x")
+            status.filter(has_text="3 saved").wait_for(timeout=5000)
             page.keyboard.up("w")
             browser.close()
-        auto, manual = sorted(logs.glob("trace-*.json"))
+        blocked, auto, manual = sorted(logs.glob("trace-*.json"))
+        report = json.loads(blocked.read_text(encoding="utf8"))
+        assert report["reason"] == "blocked movement", report["reason"]
+        sample = report["samples"][-1]
+        assert sample["frameMs"] > 0 and sample["state"]["blocked"]
+        assert sample["state"]["oldZ"] == sample["state"]["eyeZ"] == 1024
         data = json.loads(auto.read_text(encoding="utf8"))
         assert data["reason"] == "extra action"
         assert data["expected"] == ["w"] and data["observed"] == ["w", "d"], (
@@ -649,7 +658,7 @@ def verify_diagnostics():
         assert json.loads(manual.read_text(encoding="utf8"))["reason"] == "manual"
         verify_browser(replay=auto)
     print(
-        "Passed automatic and manual capture, control filtering and script-free replay."
+        "Passed movement, frame timing and input capture, control filtering and script-free replay."
     )
 
 
@@ -665,7 +674,10 @@ def replay_traces(page, start, path):
     failed = []
     for trace in paths:
         data = json.loads(trace.read_text(encoding="utf8"))
-        if path in ("latest", "all") and data["reason"] == "manual":
+        if path in ("latest", "all") and data["reason"] not in (
+            "extra action",
+            "missing action",
+        ):
             continue
         count += 1
         try:
@@ -678,7 +690,7 @@ def replay_traces(page, start, path):
         if path == "latest":
             break
     if not count:
-        raise SystemExit("No automatic diagnostic captures found")
+        raise SystemExit("No automatic control mismatches found")
     print(f"Passed {count - len(failed)} of {count} replays.", flush=True)
     if failed:
         raise SystemExit("Failed traces include " + ", ".join(failed))
@@ -731,8 +743,52 @@ def replay_trace(page, start, trace, data, plan, duration, expected):
     }
 
 
+def profile_turn(page, client, start):
+    """Measure the same turn on the stair landing without script or DOM polling."""
+    page.set_viewport_size({"width": 1366, "height": 850})
+    read = start(800, 1220)
+    page.wait_for_timeout(850)
+    assert read()["oldZ"] == 1128
+    events = []
+    complete = []
+    client.on("Tracing.dataCollected", lambda chunk: events.extend(chunk["value"]))
+    client.on("Tracing.tracingComplete", lambda _: complete.append(True))
+    client.send(
+        "Tracing.start",
+        {
+            "categories": "devtools.timeline,disabled-by-default-devtools.timeline.frame",
+            "transferMode": "ReportEvents",
+        },
+    )
+    page.keyboard.down("d")
+    page.wait_for_timeout(4500)
+    page.keyboard.up("d")
+    client.send("Tracing.end")
+    deadline = monotonic() + 10
+    while not complete and monotonic() < deadline:
+        page.wait_for_timeout(30)
+    assert complete, "Chrome did not finish tracing"
+    frames = sorted({e["ts"] for e in events if e["name"] == "BeginMainThreadFrame"})
+    intervals = sorted((b - a) / 1000 for a, b in pairwise(frames))
+    assert intervals, "No main-thread frames in trace"
+    for name in ("UpdateLayoutTree", "Layout", "Paint"):
+        ms = (
+            sum(e["dur"] for e in events if e["name"] == name and e["ph"] == "X") / 1000
+        )
+        print(f"{name} took {ms:.0f} ms during the turn.")
+    print(
+        f"{len(frames)} main-thread frames, median {intervals[len(intervals) // 2]:.1f} ms, "
+        f"p95 {intervals[int(0.95 * len(intervals))]:.1f} ms, max {intervals[-1]:.1f} ms."
+    )
+
+
 def verify_browser(
-    switches=False, actions=False, signals=False, navigation=False, replay=None
+    switches=False,
+    actions=False,
+    signals=False,
+    navigation=False,
+    replay=None,
+    profile=False,
 ):
     from playwright.sync_api import sync_playwright
 
@@ -745,7 +801,7 @@ def verify_browser(
         client.send("CSS.enable")
         source = PAGE.read_text(encoding="utf8")
 
-        if actions or signals or replay:
+        if actions or signals or replay or profile:
             # Long input-only traversals can outlive a player.
             source = source.replace("</style>", "main{--playing:1!important}</style>")
 
@@ -801,6 +857,10 @@ def verify_browser(
                     return read
             raise AssertionError("Game did not settle on the idle input")
 
+        if profile:
+            profile_turn(page, client, start)
+            browser.close()
+            return
         if replay:
             replay_traces(page, ready, replay)
             browser.close()
@@ -838,6 +898,37 @@ def verify_browser(
                 assert before[k] == after[k], (k, before, after)
             return after
 
+        # Walk the west staircase from the landing, both along its centre
+        # and at the edge where a player got stuck. Strafe along X to avoid
+        # depending on how many frames Chrome spends turning.
+        for x, y in ((896, 1216), (923, 1242)):
+            read = start(x, y)
+            check(lambda s: s["oldZ"] == 1128)
+            page.keyboard.down("e")
+            check(lambda s: s["oldX"] > 1140 and s["oldZ"] == 1016)
+            page.keyboard.up("e")
+            settled()
+            page.keyboard.down("q")
+            check(lambda s: s["oldX"] < 920 and s["oldZ"] == 1128)
+            page.keyboard.up("q")
+            settled()
+        # A second captured position faced the open drop beside the stairs.
+        # It should be possible to descend, but not climb the 112-unit face.
+        read = start(909, 1162)
+        check(lambda s: s["oldZ"] == s["eyeZ"] == 1128)
+        page.keyboard.down("e")
+        check(lambda s: s["oldZ"] == 1016 and 1016 < s["eyeZ"] < 1128)
+        check(lambda s: s["oldX"] > 950 and s["eyeZ"] == 1016)
+        page.keyboard.up("e")
+        settled()
+        page.keyboard.down("q")
+        check(lambda s: s["tooHigh"] == 1)
+        page.wait_for_timeout(230)
+        page.keyboard.up("q")
+        at_wall = settled()
+        assert at_wall["oldZ"] == 1016 and 920 <= at_wall["oldX"] < 926
+        print("Passed two stair round trips and the one-way landing drop.", flush=True)
+        read = ready()
         page.keyboard.press("w")
         check(lambda s: s["oldY"] < 1600)
         assert stopped()["oldY"] == 1582
@@ -977,6 +1068,8 @@ def verify_browser(
 
 if __name__ == "__main__":
     verify_font()
+    if "--profile" in sys.argv:
+        verify_browser(profile=True)
     if "--replay" in sys.argv:
         if sys.argv[-1] == "--replay":
             raise SystemExit("Pass a trace path, latest or all after --replay")

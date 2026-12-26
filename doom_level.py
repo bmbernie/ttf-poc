@@ -7,6 +7,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+MAX_STEP_UP = 24
+
 
 def name(raw):
     return raw.rstrip(b"\0").decode("ascii").upper()
@@ -173,10 +175,9 @@ class Level:
             if not blocked:
                 i, j = self.sides[r][-1], self.sides[l][-1]
                 floor1, floor2 = self.sectors[i][0], self.sectors[j][0]
-                blocked = (
-                    abs(floor1 - floor2) > 24
-                    or min(self.ceils[i], self.ceils[j]) - max(floor1, floor2) < 56
-                )
+                # An open ledge is passable downhill. Check the rise using
+                # the player's current floor when taking a step instead.
+                blocked = min(self.ceils[i], self.ceils[j]) - max(floor1, floor2) < 56
             if blocked:
                 self.barriers.append((self.verts[a], self.verts[b]))
                 pen.line(

@@ -8,7 +8,7 @@
 
 *{box-sizing:border-box}
 @property --beat{syntax:"<number>";inherits:true;initial-value:0}
-@property --mouse{syntax:"<number>";inherits:true;initial-value:0}
+@property --mouse{syntax:"<number>";inherits:false;initial-value:0}
 @keyframes beats{to{--beat:35}}
 body{animation:beats 1s steps(35,end) infinite;margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 20%,#28211e,#0e0d0e 74%);color:#d6c8b5;overflow:hidden;font:clamp(11px,1.25vw,14px) Consolas,monospace}
 {{REGS}}
@@ -57,21 +57,25 @@ main{
 --yaw:calc(round(var(--ang),1)*3deg);
 --sy:sin(var(--yaw));
 --cy:cos(var(--yaw));
---ok:calc((1 - var(--blocked))*clamp(0,round(var(--cell),1),1));
+--tooHigh:clamp(0,round(var(--cell),1) - round(var(--oldZ),1) - {{MAX_STEP_UP}},min(1,round(var(--oldZ),1)));
+--ok:calc((1 - max(var(--blocked),var(--tooHigh)))*clamp(0,round(var(--cell),1),1));
 --px:round(calc(var(--ok)*var(--newX) + (1 - var(--ok))*var(--oldX)),1);
 --py:round(calc(var(--ok)*var(--newY) + (1 - var(--ok))*var(--oldY)),1);
 --pz:round(calc(var(--ok)*var(--cell) + (1 - var(--ok))*var(--oldZ)),1);
+/* Ease the camera across steps without changing the collision height. */
+--eye:round(var(--pz) + min(1,round(var(--eyeZ),1))*(round(var(--eyeZ),1) - var(--pz) + clamp(-12*var(--pulse),var(--pz) - round(var(--eyeZ),1),6*var(--pulse))),1);
 --nx:round(calc(var(--px) + 6*(var(--run)*var(--sy) + var(--side)*var(--cy))),1);
 --ny:round(calc(var(--py) + 6*(var(--side)*var(--sy) - var(--run)*var(--cy))),1);
 --gx:round(down,var(--nx)/{{STEP}},1);
 --gy:round(down,var(--ny)/{{STEP}},1);
 width:min(94vw,124vh,1184px);margin:auto
 }
+/* View */
 section{box-shadow:0 0 0 2px #55463f,0 18px 45px #0009;aspect-ratio:8/5;container-type:inline-size;position:relative;display:block;background:linear-gradient(#37323b,#b5907b 43%,#372d2a 44%,#181719)}
 .clip,.cam,.hud{position:absolute;inset:0}
 .clip{bottom:16%;overflow:hidden}
 .cam{perspective:50cqw;transform-style:preserve-3d}
-.world{position:absolute;left:50%;top:50%;transform-style:preserve-3d;transform:translateZ(50cqw) rotateY(var(--yaw)) translate3d(calc(var(--px)*-1px),calc((var(--pz) - 1024 + 41)*1px),calc(-1px*var(--py)))}
+.world{position:absolute;left:50%;top:50%;transform-style:preserve-3d;transform:translateZ(50cqw) rotateY(var(--yaw)) translate3d(calc(var(--px)*-1px),calc((var(--eye) - 1024 + 41)*1px),calc(-1px*var(--py)))}
 .world *{position:absolute;top:0;left:0;transform-origin:0 0}
 .wall{backface-visibility:hidden;background:#554940}
 .panel{background:transparent;overflow:hidden}
