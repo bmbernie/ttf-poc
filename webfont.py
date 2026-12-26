@@ -15,6 +15,9 @@ def build_timestamp():
 
 def main():
     font = TTFont(root / "PhaseCoast.ttf", recalcTimestamp=False)
+    for tag in ("fpgm", "prep", "cvt ", "gasp"):
+        if tag in font:
+            del font[tag]
     glyph = font["glyf"]["sunset"]
     glyph.program = Program()
     glyph.program.fromBytecode(b"")
@@ -22,17 +25,20 @@ def main():
     # Convert 26.6 pixels back to design units. Opposite phases cancel.
     base = [(round(x / 32), round((y + opposite) / 64))
             for (x, y), (_, opposite) in zip(samples[0], samples[2])]
-    glyph.coordinates[:] = base
+    cos_deltas = [round(y / 32) - h for (_, y), (_, h) in zip(samples[0], base)]
+    sin_deltas = [round(y / 32) - h for (_, y), (_, h) in zip(samples[1], base)]
+    # Verify exact half-cycle anti-symmetry so two full-span tuples replace four half-span tuples.
+    assert [round(y / 32) - h for (_, y), (_, h) in zip(samples[2], base)] == [-d for d in cos_deltas]
+    assert [round(y / 32) - h for (_, y), (_, h) in zip(samples[3], base)] == [-d for d in sin_deltas]
+    # Place default at (-1, -1) so y(c, s) = (h - dc - ds) + (c+1)/2 * 2*dc + (s+1)/2 * 2*ds = h + c*dc + s*ds.
+    glyph.coordinates[:] = [(x, h - dc - ds) for (x, h), dc, ds in zip(base, cos_deltas, sin_deltas)]
     fb = FontBuilder(font=font)
-    axes = [("COSI", -1, 0, 1, "Cosine"), ("SINE", -1, 0, 1, "Sine")]
+    axes = [("COSI", -1, -1, 1, "Cosine"), ("SINE", -1, -1, 1, "Sine")]
     fb.setupFvar(axes, [])
-    variations = []
-    for i, sample in enumerate(samples):
-        tag = axes[i % 2][0]
-        sign = 1 if i < 2 else -1
-        support = (0, 1, 1) if sign == 1 else (-1, -1, 0)
-        deltas = [(0, round(y / 32) - h) for (_, y), (_, h) in zip(sample, base)]
-        variations.append(TupleVariation({tag: support}, deltas + [(0, 0)] * 4))
+    variations = [
+        TupleVariation({"COSI": (0, 1, 1)}, [(0, 2 * d) for d in cos_deltas] + [(0, 0)] * 4),
+        TupleVariation({"SINE": (0, 1, 1)}, [(0, 2 * d) for d in sin_deltas] + [(0, 0)] * 4),
+    ]
     fb.setupGvar({".notdef": [], "sunset": variations})
     fb.setupNameTable(
         dict(
@@ -43,7 +49,10 @@ def main():
             uniqueFontIdentifier="PhaseCoastWeb-Regular-1.0",
         )
     )
+    m = font["maxp"]
+    m.maxStorage = m.maxFunctionDefs = m.maxInstructionDefs = m.maxStackElements = m.maxSizeOfInstructions = 0
     head = font["head"]
+    head.flags &= ~4
     head.created = head.modified = build_timestamp()
     fb.save(root / "PhaseCoastWeb.ttf")
 
