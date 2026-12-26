@@ -47,8 +47,10 @@ def main():
             psName="PhaseCoastWeb-Regular",
             fullName="Phase Coast Web Regular",
             uniqueFontIdentifier="PhaseCoastWeb-Regular-1.0",
-        )
+        ),
+        mac=False,
     )
+    fb.setupPost(keepGlyphNames=False)
     m = font["maxp"]
     m.maxStorage = m.maxFunctionDefs = m.maxInstructionDefs = m.maxStackElements = m.maxSizeOfInstructions = 0
     head = font["head"]

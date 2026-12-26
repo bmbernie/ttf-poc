@@ -7,6 +7,7 @@ from base64 import b64encode
 from fontTools.colorLib.builder import buildCOLR, buildCPAL
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
+from fontTools.ttLib import sfnt
 from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.otBase import USE_HARFBUZZ_REPACKER
 from PIL import Image, ImageDraw
@@ -29,18 +30,22 @@ def machine(level, art, codes):
     prev_glyphs = []
     older_glyphs = []
     for i, k in enumerate(keys):
-        i %= 8
+        slot = i % 8
         for phase in range(3):
-            widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + i + 7 * 8 + 7 * 64)
-        if i < 7:
-            widths[f"prev{k}"] = (7 - i) * 8
-            widths[f"older{k}"] = (7 - i) * 64
-            prev_glyphs.append(f"prev{k}")
-            older_glyphs.append(f"older{k}")
-        else:
+            widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + slot + 7 * 8 + 7 * 64)
+        if slot == 7:
             # Width (7 - 7) * 8 == (7 - 7) * 64 == 0, so reuse blank.
             prev_glyphs.append("blank")
             older_glyphs.append("blank")
+        elif i >= 8:
+            # Neutral alias ('r' -> slot 0) shares exact widths with 'x'.
+            prev_glyphs.append(prev_glyphs[slot])
+            older_glyphs.append(older_glyphs[slot])
+        else:
+            widths[f"prev{k}"] = (7 - slot) * 8
+            widths[f"older{k}"] = (7 - slot) * 64
+            prev_glyphs.append(f"prev{k}")
+            older_glyphs.append(f"older{k}")
         cmap[ord(k)] = cmap[ord(k.upper())] = "k0" + k
     for i in range(32, 127):
         cmap.setdefault(i, "k0x")
@@ -173,8 +178,14 @@ def machine(level, art, codes):
     fb.setupGlyphOrder(list(widths))
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
+    for g in fb.font["glyf"].glyphs.values():
+        if not g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
+    for g in fb.font["glyf"].glyphs.values():
+        if g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
     fb.setupHorizontalMetrics(
-        {k: (val, getattr(glyphs[k], "xMin", 0)) for k, val in widths.items()}
+        {k: (val, getattr(fb.font["glyf"][k], "xMin", 0)) for k, val in widths.items()}
     )
     fb.setupHorizontalHeader(ascent=EM, descent=0)
     fb.setupNameTable(
@@ -183,7 +194,8 @@ def machine(level, art, codes):
             "styleName": "Regular",
             "fullName": "Hangar Engine",
             "psName": "HangarEngine",
-        }
+        },
+        mac=False,
     )
     fb.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
     fb.setupPost(keepGlyphNames=False)
@@ -198,6 +210,7 @@ def machine(level, art, codes):
 
 
 def encode(font):
+    sfnt.ZLIB_COMPRESSION_LEVEL = 9
     font.flavor = "woff"
     out = io.BytesIO()
     font.save(out)
@@ -600,7 +613,7 @@ def scene(level, art):
             tw, th = textures[key]
             angle = -math.atan2(v - y, u - x)
             walls.append(
-                f'<div class="wall panel" style="width:{w}px;height:{h}px;transform:translate3d({x}px,{-door.floor - h}px,{y}px) rotateY({angle:.6f}rad)"><b style="transform:translateY(calc(-1px*var(--lift{door.sector}))) scale({w / tw},{h / th})">@wall{key}@</b></div>'
+                f'<div class="wall panel" style="width:{_num(w)}px;height:{h}px;transform:translate3d({x}px,{-door.floor - h}px,{y}px) rotateY({_num(angle, 6)}rad)"><b style="transform:translateY(calc(-1px*var(--lift{door.sector}))) scale({_num(w / tw, 5)},{_num(h / th, 5)})">@wall{key}@</b></div>'
             )
     colors = {}
     for sector, poly in level.floor:
@@ -635,6 +648,11 @@ def prune_art(art, keep):
     art.layers = {k: v for k, v in art.layers.items() if k in keep}
     referenced = {".notdef", "blank", *art.layers}
     referenced.update(key for seq in art.layers.values() for key, _ in seq)
+    # Preserve base shapes referenced by composite layer glyphs.
+    for key in list(referenced):
+        g = art.glyphs[key]
+        if g.isComposite():
+            referenced.update(c.glyphName for c in g.components)
     art.glyphs = {k: v for k, v in art.glyphs.items() if k in referenced}
     art.compact_palette()
 
@@ -675,21 +693,34 @@ def build():
     # Compute shared values once, instead of expanding the entire CSS
     # expression tree into every combat, movement and rendering rule.
     derived = [
+        "use",
         "packet",
+        "p1",
+        "pr",
         "phase",
         "previous",
         "arrivals",
         "digit0",
         "digit1",
         "digit2",
+        "clk",
+        "dead",
+        "playing",
         "fresh",
         "edge",
+        "recent",
+        "lead",
+        "previousMask",
+        "survivor",
+        "savedMask",
         "lookup",
         "source",
         "swap",
         "overlap",
         "drop",
         "resume",
+        "coast",
+        "remaining",
         "carry",
         "rebuild",
         "down",
@@ -699,6 +730,10 @@ def build():
         "px",
         "py",
         "pz",
+        "nx",
+        "ny",
+        "sy",
+        "cy",
         "mask",
         "pulse",
         "run",
@@ -708,11 +743,14 @@ def build():
         "shoot",
         "nearest",
     ]
-    derived.extend("new" + key for key in "wasdfqe")
+    for key in "wasdfqe":
+        derived.extend(f"{prefix}{key}" for prefix in ("rank", "new", "member", "life", "press"))
+    for door in level.panels:
+        derived.extend(f"{prefix}{door.sector}" for prefix in ("near", "open", "target"))
     for i in range(len(level.guards)):
         derived.extend(
             f"{key}{i}"
-            for key in ("dx", "dy", "sight", "depth", "range", "attack", "alive")
+            for key in ("dx", "dy", "sight", "depth", "aim", "range", "attack", "walk", "alive")
         )
     regs.css.extend(
         f'@property --{k}{{syntax:"<number>";inherits:true;initial-value:0}}'

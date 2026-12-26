@@ -13,8 +13,8 @@ from typing import NamedTuple
 import freetype as ft
 from fontTools.colorLib.builder import buildCOLR, buildCPAL
 from fontTools.fontBuilder import FontBuilder
-from fontTools.ttLib import TTFont
-from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
+from fontTools.ttLib import TTFont, sfnt
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent, GlyphCoordinates
 from fontTools.ttLib.tables.ttProgram import Program
 from PIL import Image, ImageDraw
 
@@ -388,6 +388,7 @@ class Art:
         self.layers = {}
         self.palette = list(struct.iter_unpack("BBB", wad["PLAYPAL"][:768]))
         self._shapes = {}
+        self._rel_shapes = {}
 
     def patch(self, name):
         # Doom patches are sparse column posts with a 255 terminator.
@@ -457,8 +458,7 @@ class Art:
                     edges.setdefault((x + 1, y + 1), []).append(3)
             # Turning right ((d + 1) & 3) at 4-way saddle vertices is a bijection
             # on directed edges, decomposing every region into simple loops.
-            points = []
-            ends = []
+            loops = []
             visited = set()
             for start, out_dirs in edges.items():
                 for start_d in out_dirs:
@@ -474,22 +474,48 @@ class Art:
                         nxt = edges[v]
                         d = nxt[0] if len(nxt) == 1 else (d + 1) & 3
                     prev_d = raw[-1][1]
+                    loop = []
                     for (vx, vy), cur_d in raw:
                         if cur_d != prev_d:
-                            points.append((vx * unit, top0 - vy * unit))
+                            loop.append((vx * unit, top0 - vy * unit))
                         prev_d = cur_d
-                    ends.append(len(points) - 1)
+                    start_i = min(range(len(loop)), key=loop.__getitem__)
+                    loops.append(loop[start_i:] + loop[:start_i])
+            # Sort contours spatially to minimize inter-contour glyf delta jumps.
+            loops.sort(key=lambda pts: pts[0])
+            points = []
+            ends = []
+            for loop in loops:
+                points.extend(loop)
+                ends.append(len(points) - 1)
             sig = (tuple(points), tuple(ends))
             key = self._shapes.get(sig)
             if key is None:
+                x0, y0 = points[0]
+                rel_sig = (
+                    tuple((px - x0, py - y0) for px, py in points),
+                    tuple(ends),
+                )
+                base = self._rel_shapes.get(rel_sig)
                 key = f"p{len(self.glyphs)}"
-                g = Glyph()
-                g.coordinates = GlyphCoordinates(points)
-                g.flags = bytearray([1]) * len(points)
-                g.numberOfContours = len(ends)
-                g.endPtsOfContours = ends
-                g.program = Program()
-                g.program.fromBytecode(b"")
+                if base is not None and len(points) >= 6:
+                    base_key, bx, by = base
+                    g = Glyph()
+                    g.numberOfContours = -1
+                    comp = GlyphComponent()
+                    comp.glyphName = base_key
+                    comp.x, comp.y = x0 - bx, y0 - by
+                    comp.flags = 0x0002  # ARGS_ARE_XY_VALUES
+                    g.components = [comp]
+                else:
+                    g = Glyph()
+                    g.coordinates = GlyphCoordinates(points)
+                    g.flags = bytearray([1]) * len(points)
+                    g.numberOfContours = len(ends)
+                    g.endPtsOfContours = ends
+                    g.program = Program()
+                    g.program.fromBytecode(b"")
+                    self._rel_shapes[rel_sig] = (key, x0, y0)
                 self.glyphs[key] = g
                 self._shapes[sig] = key
             self.layers[name].append((key, c))
@@ -750,8 +776,14 @@ def build():
     cmap[0xE000] = "logo"
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(art.glyphs)
+    for g in fb.font["glyf"].glyphs.values():
+        if not g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
+    for g in fb.font["glyf"].glyphs.values():
+        if g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
     fb.setupHorizontalMetrics(
-        {k: (0, getattr(g, "xMin", 0)) for k, g in art.glyphs.items()}
+        {k: (0, getattr(fb.font["glyf"][k], "xMin", 0)) for k in art.glyphs}
     )
     fb.setupHorizontalHeader(ascent=200 * SCALE, descent=0)
     fb.setupNameTable(
@@ -761,7 +793,8 @@ def build():
             "fullName": "Hangar",
             "psName": "Hangar",
             "uniqueFontIdentifier": "Hangar-1",
-        }
+        },
+        mac=False,
     )
     fb.setupOS2(
         sTypoAscender=200 * SCALE,
@@ -785,6 +818,7 @@ def build():
 
 def page():
     template = (ROOT / "doom.template.html").read_text(encoding="utf-8")
+    sfnt.ZLIB_COMPRESSION_LEVEL = 9
     f = TTFont(WEB, recalcTimestamp=False)
     f.flavor = "woff"
     buf = io.BytesIO()

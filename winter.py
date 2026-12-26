@@ -335,7 +335,8 @@ def main():
             fullName="Winter Wonderland",
             psName="WinterWonderland",
             uniqueFontIdentifier="WinterWonderland-1",
-        )
+        ),
+        mac=False,
     )
     fb.setupOS2(sTypoAscender=128, sTypoDescender=0, usWinAscent=128, usWinDescent=0)
     fb.setupPost(keepGlyphNames=False)

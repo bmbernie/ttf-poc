@@ -8,7 +8,7 @@ from random import Random
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import newTable
+from fontTools.ttLib import newTable, sfnt
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 
 from build import build_timestamp
@@ -34,13 +34,27 @@ AXES = [
 ]
 
 
+DOT3_ANCHORS = [
+    (256 + ax, 256 + ay) for ax in (-112, 112) for ay in (-160, 0, 168)
+]
+
+
 def particle_layer(glyphs, points):
-    # Composite references to a (256, 256)-centred diamond let offsets stay
-    # compact and require one variation delta per dot with no IUP point list.
+    # Composite references to six anchored diamonds keep every component offset
+    # within signed 8-bit (-128..127) and require one variation delta per dot.
     # Symmetric axes use full-span (-1, -1, 1) regions so each needs one tuple.
     pen = TTGlyphPen(glyphs)
     for x, y, z in points:
-        pen.addComponent("dot3", (1, 0, 0, 1, x - z, y - x - z))
+        ox, oy = x - z, y - x - z
+        best = min(
+            range(len(DOT3_ANCHORS)),
+            key=lambda i: max(
+                abs(ox - (DOT3_ANCHORS[i][0] - 256)),
+                abs(oy - (DOT3_ANCHORS[i][1] - 256)),
+            ),
+        )
+        ax, ay = DOT3_ANCHORS[best]
+        pen.addComponent(f"d3_{best}", (1, 0, 0, 1, ox - (ax - 256), oy - (ay - 256)))
     variations = [
         TupleVariation({"YAWX": (0, 1, 1)}, [(-2 * x, 0) for x, y, z in points] + [(0, 0)] * 4),
         TupleVariation({"YAWZ": (0, 1, 1)}, [(2 * z, 0) for x, y, z in points] + [(0, 0)] * 4),
@@ -404,9 +418,10 @@ def build():
     for char, glyph in orca().items():
         glyphs[char] = glyph
         cmap[ord(char)] = char
-    dot3 = TTGlyphPen(None)
-    contour(dot3, [(253, 256), (256, 259), (259, 256), (256, 253)])
-    glyphs["dot3"] = dot3.glyph()
+    for i, (ax, ay) in enumerate(DOT3_ANCHORS):
+        dot3 = TTGlyphPen(None)
+        contour(dot3, [(ax - 3, ay), (ax, ay + 3), (ax + 3, ay), (ax, ay - 3)])
+        glyphs[f"d3_{i}"] = dot3.glyph()
     variations = {k: [] for k in glyphs}
     for name, cloud in zip("ABC", knot(RINGS)):
         cmap[ord(name)] = name
@@ -422,14 +437,17 @@ def build():
     fb.setupGlyphOrder(list(glyphs))
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
-    for name, g in glyphs.items():
+    for name, g in fb.font["glyf"].glyphs.items():
+        if not g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
+    for name, g in fb.font["glyf"].glyphs.items():
         if g.isComposite():
-            fb.font["glyf"][name].recalcBounds(fb.font["glyf"])
+            g.recalcBounds(fb.font["glyf"])
     fb.setupHorizontalMetrics(
         {
             k: (
                 0
-                if k in ("dot3", "diamond")
+                if k.startswith(("d3_", "d2_"))
                 else advance
                 if k == "title"
                 else 128
@@ -437,9 +455,9 @@ def build():
                 else 1024
                 if k == "ridge"
                 else 512,
-                getattr(g, "xMin", 0),
+                getattr(fb.font["glyf"][k], "xMin", 0),
             )
-            for k, g in glyphs.items()
+            for k in glyphs
         }
     )
     fb.setupHorizontalHeader(ascent=512, descent=0)
@@ -450,12 +468,14 @@ def build():
             "fullName": "Afterglow",
             "psName": "Afterglow",
             "uniqueFontIdentifier": "Afterglow-1",
-        }
+        },
+        mac=False,
     )
     fb.setupOS2(sTypoAscender=512, sTypoDescender=0, usWinAscent=512, usWinDescent=0)
     fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
     fb.setupFvar(AXES, [])
+    fb.font["name"].names = [r for r in fb.font["name"].names if r.platformID == 3]
     fb.setupGvar(variations)
     sines = [round(4096 * sin(tau * i / PHASES)) for i in range(QUARTER)]
     prep = program(
@@ -485,6 +505,7 @@ def build():
     head.created = head.modified = build_timestamp()
     raw = io.BytesIO()
     fb.save(raw)
+    sfnt.ZLIB_COMPRESSION_LEVEL = 9
     buf = io.BytesIO()
     fb.font.flavor = "woff"
     fb.save(buf)

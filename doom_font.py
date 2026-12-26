@@ -48,14 +48,18 @@ def glyph(points, body, inputs):
     return g
 
 
-# At 64 ppem each design unit is four 26.6 units. The VM reads the
-# RNG and sine tables directly from the unhinted coordinates with GC[1].
+# At 64 ppem each design unit is four 26.6 units. The VM reads the RNG,
+# thinker and sine tables directly from unhinted coordinates with GC[1],
+# packing two entries per outline point (x and y) to halve point counts.
 def random_glyph(table):
+    half = len(table) // 2
+    assert len(table) == 256 and half == 128
     return glyph(
-        [(value, i) for i, value in enumerate(table)],
+        [(table[i], table[i + half]) for i in range(half)],
         [
             "PUSH[] 1 ADD[] PUSH[] 0 MAX[] DUP[] PUSH[] 256 GTEQ[] IF[] POP[] PUSH[] 0 EIF[]",
-            "DUP[] SVTCA[1] GC[1] PUSH[] 256 DIV[] PUSH[] 0 SWAP[] SCFS[]",
+            "DUP[] DUP[] PUSH[] 128 GTEQ[] IF[] PUSH[] 128 SUB[] SVTCA[0] ELSE[] SVTCA[1] EIF[]",
+            "GC[1] PUSH[] 256 DIV[] SVTCA[1] PUSH[] 0 SWAP[] SCFS[]",
             "SVTCA[0] PUSH[] 0 SWAP[] SCFS[]",
         ],
         1,
@@ -64,8 +68,8 @@ def random_glyph(table):
 
 def thinker_glyph():
     # The ordering of the state enum and states[] in info.c is significant.
-    # A point's x coordinate is its outgoing edge. The timer is an input
-    # because actions and skill settings can change it during play.
+    # Two outgoing edges are packed per point (x for 0..483, y for 484..966).
+    # The timer is an input because actions and skill settings can change it.
     header = (SOURCE / "info.h").read_text()
     names = [
         "S_NULL",
@@ -77,25 +81,29 @@ def thinker_glyph():
     )
     rows = info.strip().splitlines()
     assert len(ids) == len(rows) == 967
-    edges = [(ids[line.split(",")[4]], i) for i, line in enumerate(rows)]
+    edges = [ids[line.split(",")[4]] for line in rows]
+    half = (len(edges) + 1) // 2
+    pts = [
+        (edges[i], edges[i + half] if i + half < len(edges) else 0)
+        for i in range(half)
+    ]
     return glyph(
-        edges,
+        pts,
         [
             # t < 0 stays dormant. 0 follows an immediate edge. 1 expires now.
             "DUP[] PUSH[] 0 GT[] IF[] PUSH[] 1 SUB[] EIF[]",
             "SVTCA[0] PUSH[] 0 SWAP[] DUP[] PUSH[] 0 SWAP[] WS[] SCFS[]",
-            "SVTCA[1] PUSH[] 0 RS[] PUSH[] 0 EQ[] IF[]",
-            f"PUSH[] 0 MAX[] PUSH[] {len(edges) - 1} MIN[] GC[1] PUSH[] 256 DIV[]",
-            "ELSE[] POP[] PUSH[] -1 EIF[] PUSH[] 0 SWAP[] SCFS[]",
+            "PUSH[] 0 RS[] PUSH[] 0 EQ[] IF[]",
+            f"PUSH[] 0 MAX[] PUSH[] {len(edges) - 1} MIN[]",
+            f"DUP[] PUSH[] {half} GTEQ[] IF[] PUSH[] {half} SUB[] SVTCA[0] ELSE[] SVTCA[1] EIF[]",
+            "GC[1] PUSH[] 256 DIV[]",
+            "ELSE[] POP[] PUSH[] -1 EIF[] SVTCA[1] PUSH[] 0 SWAP[] SCFS[]",
         ],
         2,
     )
 
 
-def thrust_glyph(sine):
-    # Store only the 2,048-point quarter wave (5x smaller and faster to load).
-    # Reconstruct all 10,240 Doom finesine entries via symmetry plus the exact
-    # 1-LSB differences inherited from the 1993 float-generated table.
+def sine_exceptions(sine):
     exceptions = []
     for idx, val in enumerate(sine):
         a = idx & 8191
@@ -104,29 +112,39 @@ def thrust_glyph(sine):
         pred = -base if a >= 4096 else base
         if val != pred:
             exceptions.append((idx, val - pred))
-    ex_push = " ".join(str(v) for idx, diff in reversed(exceptions) for v in (diff, idx))
-    min_ex = exceptions[0][0] if exceptions else len(sine)
+    return exceptions
+
+
+def _exception_tree(exs):
+    if len(exs) <= 4:
+        flat = " ".join(str(v) for idx, diff in reversed(exs) for v in (diff, idx))
+        if len(exs) == 1:
+            return [f"PUSH[] {flat} 5 CALL[]"]
+        return [f"PUSH[] {flat} {len(exs)} 5 LOOPCALL[]"]
+    mid = len(exs) // 2
+    pivot = exs[mid][0]
+    return [
+        f"PUSH[] 2 RS[] PUSH[] {pivot} LT[] IF[]",
+        *_exception_tree(exs[:mid]),
+        "ELSE[]",
+        *_exception_tree(exs[mid:]),
+        "EIF[]",
+    ]
+
+
+def thrust_glyph(sine):
+    # Pack the 2,048-point quarter wave into 1,024 smooth monotonic points:
+    #   x[i] = sine[1024 + i] - 46341 (0..19194, fits hhea int16 bounds)
+    #   y[i] = sine[i] - 23170        (-23145..23170)
+    # FDEF 4 reconstructs all 10,240 entries with a binary-tree exception fixup.
     # cmd * 2048 * trig >> 16 == floor(cmd * trig / 32).
-    # Multiply by 2, then FLOOR on the VM's 26.6 grid for signed rounding.
     body = [
         "PUSH[] 32 MUL[]",  # host supplies 64 * cmd
         "PUSH[] 0 SWAP[] WS[] PUSH[] 0 MAX[] PUSH[] 8191 MIN[] PUSH[] 1 SWAP[] WS[]",
+        "PUSH[] 0 PUSH[] 1 RS[] PUSH[] 2048 ADD[] PUSH[] 4 CALL[] PUSH[] 0 RS[] MUL[] FLOOR[] PUSH[] 4096 DIV[] SVTCA[1] SCFS[]",
+        "PUSH[] 0 PUSH[] 1 RS[] PUSH[] 4 CALL[] PUSH[] 0 RS[] MUL[] FLOOR[] PUSH[] 4096 DIV[] SVTCA[0] SCFS[]",
     ]
-    for offset, axis in [(2048, 1), (0, 0)]:
-        body += [
-            f"PUSH[] 1 RS[] PUSH[] {offset} ADD[] DUP[] PUSH[] 2 SWAP[] WS[]",
-            "PUSH[] 4 CALL[] PUSH[] 3 SWAP[] WS[]",
-        ]
-        if exceptions:
-            body += [
-                f"PUSH[] 2 RS[] PUSH[] {min_ex} GTEQ[] IF[]",
-                f"PUSH[] {ex_push} {len(exceptions)} 5 LOOPCALL[]",
-                "EIF[]",
-            ]
-        body += [
-            f"PUSH[] 0 3 RS[] PUSH[] 0 RS[] MUL[] FLOOR[] PUSH[] 4096 DIV[] SVTCA[{axis}] SCFS[]",
-        ]
-    return glyph([divmod(v, 256) for v in sine[:2048]], body, 2)
+    return glyph([(sine[1024 + i] - 46341, sine[i] - 23170) for i in range(1024)], body, 2)
 
 
 # Storage layout:
@@ -134,9 +152,12 @@ def thrust_glyph(sine):
 #   S[5]    = 65536   (precomputed in prep: span wrap & DIV(x, S[5]) == x >> 10)
 #   S[6]    = 4194304 (2^22, precomputed in prep: DIV(frac, S[6]) == frac >> 16)
 #   S[7]    = 8388608 (2^23, precomputed in prep: column wrap period)
+#   S[8]    = 92680   (23170 * 4, y-bias in 26.6 for sine[0..1023])
+#   S[9]    = 185364  (46341 * 4, x-bias in 26.6 for sine[1024..2047])
 PREP = [
     "PUSH[] 5 256 16384 MUL[] WS[]",
     "PUSH[] 16384 16384 MUL[] DUP[] PUSH[] 6 SWAP[] WS[] DUP[] ADD[] PUSH[] 7 SWAP[] WS[]",
+    "PUSH[] 23170 DUP[] ADD[] DUP[] ADD[] DUP[] PUSH[] 8 SWAP[] WS[] DUP[] ADD[] PUSH[] 4 ADD[] PUSH[] 9 SWAP[] WS[]",
 ]
 
 
@@ -171,34 +192,51 @@ def _span_chunk(n):
 
 # FDEF 0 / 2: column stepping (16 pixels / 1 pixel); stack holds frac, S[2]=step.
 # FDEF 1 / 3: span stepping (16 pixels / 1 pixel); stack holds (x, y), S[3]=dx, S[4]=dy.
-# FDEF 4: quarter-wave sine lookup from 2,048 outline points; stack: idx -> val.
+# FDEF 4: quarter-wave sine lookup from 1,024 packed points + binary-tree exceptions; stack: idx -> val.
 # FDEF 5: apply one exact 1-LSB exception (diff, ex_idx) to S[3] if ex_idx == S[2].
-FPGM = [
-    "PUSH[] 0 FDEF[]",
-    *_col_chunk(16),
-    "ENDF[]",
-    "PUSH[] 1 FDEF[]",
-    *_span_chunk(16),
-    "ENDF[]",
-    "PUSH[] 2 FDEF[]",
-    *_col_chunk(1),
-    "ENDF[]",
-    "PUSH[] 3 FDEF[]",
-    *_span_chunk(1),
-    "ENDF[]",
-    "PUSH[] 4 FDEF[]",
-    # Wrap idx >= 8192 into 0..8191, record sign in S[4] (1 if >= 4096 else 0).
-    "DUP[] PUSH[] 8192 GTEQ[] IF[] PUSH[] 8192 SUB[] EIF[]",
-    "DUP[] PUSH[] 4096 GTEQ[] IF[] PUSH[] 4096 SUB[] PUSH[] 4 1 WS[] ELSE[] PUSH[] 4 0 WS[] EIF[]",
-    "DUP[] PUSH[] 2048 GTEQ[] IF[] PUSH[] 4095 SWAP[] SUB[] EIF[]",
-    "DUP[] SVTCA[1] GC[1] PUSH[] 16384 MUL[] SWAP[] SVTCA[0] GC[1] ADD[]",
-    "PUSH[] 4 RS[] IF[] NEG[] EIF[]",
-    "ENDF[]",
-    "PUSH[] 5 FDEF[]",
-    # stack: ..., diff, ex_idx -> pops both; if ex_idx == S[2]: S[3] += diff * 4 (in 26.6)
-    "PUSH[] 2 RS[] EQ[] IF[] DUP[] ADD[] DUP[] ADD[] PUSH[] 3 DUP[] RS[] ROLL[] ADD[] WS[] ELSE[] POP[] EIF[]",
-    "ENDF[]",
-]
+def build_fpgm(sine):
+    exceptions = sine_exceptions(sine)
+    fdef4 = [
+        "PUSH[] 4 FDEF[]",
+        "DUP[] PUSH[] 2 SWAP[] WS[]",
+        "DUP[] PUSH[] 8192 GTEQ[] IF[] PUSH[] 8192 SUB[] EIF[]",
+        "DUP[] PUSH[] 4096 GTEQ[] IF[] PUSH[] 4096 SUB[] PUSH[] 4 1 WS[] ELSE[] PUSH[] 4 0 WS[] EIF[]",
+        "DUP[] PUSH[] 2048 GTEQ[] IF[] PUSH[] 4095 SWAP[] SUB[] EIF[]",
+        "DUP[] PUSH[] 1024 GTEQ[] IF[]",
+        "PUSH[] 1024 SUB[] SVTCA[1] GC[1] PUSH[] 9 RS[] ADD[]",
+        "ELSE[]",
+        "SVTCA[0] GC[1] PUSH[] 8 RS[] ADD[]",
+        "EIF[]",
+        "PUSH[] 4 RS[] IF[] NEG[] EIF[]",
+    ]
+    if exceptions:
+        fdef4 += [
+            "PUSH[] 3 SWAP[] WS[]",
+            f"PUSH[] 2 RS[] PUSH[] {exceptions[0][0]} GTEQ[] IF[]",
+            *_exception_tree(exceptions),
+            "EIF[]",
+            "PUSH[] 3 RS[]",
+        ]
+    fdef4.append("ENDF[]")
+    return [
+        "PUSH[] 0 FDEF[]",
+        *_col_chunk(16),
+        "ENDF[]",
+        "PUSH[] 1 FDEF[]",
+        *_span_chunk(16),
+        "ENDF[]",
+        "PUSH[] 2 FDEF[]",
+        *_col_chunk(1),
+        "ENDF[]",
+        "PUSH[] 3 FDEF[]",
+        *_span_chunk(1),
+        "ENDF[]",
+        *fdef4,
+        "PUSH[] 5 FDEF[]",
+        # stack: ..., diff, ex_idx -> pops both; if ex_idx == S[2]: S[3] += diff * 4 (in 26.6)
+        "PUSH[] 2 RS[] EQ[] IF[] DUP[] ADD[] DUP[] ADD[] PUSH[] 3 DUP[] RS[] ROLL[] ADD[] WS[] ELSE[] POP[] EIF[]",
+        "ENDF[]",
+    ]
 
 
 def column_glyph():
@@ -281,17 +319,19 @@ def make_font(payload):
             "psName": "DoomType",
             "uniqueFontIdentifier": "DoomType-1",
             "licenseDescription": "GPL-2.0-or-later. See DSRC for source and COPYING.",
-        }
+        },
+        mac=False,
     )
     fb.setupOS2(
         sTypoAscender=800, sTypoDescender=-224, usWinAscent=800, usWinDescent=224
     )
-    fb.setupPost()
+    fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
     fb.setupFvar([(f"ARG{i}", -1, 0, 1, f"Argument {i}") for i in range(9)], [])
+    fb.font["name"].names = [r for r in fb.font["name"].names if r.platformID == 3]
     fb.setupGvar({k: [] for k in glyphs})
     f = fb.font
-    fpgm_prog = program(FPGM)
+    fpgm_prog = program(build_fpgm(sine))
     prep_prog = program(PREP)
     f["fpgm"] = newTable("fpgm")
     f["fpgm"].program = fpgm_prog
@@ -302,7 +342,7 @@ def make_font(payload):
     gasp.gaspRange = {0xFFFF: 0x000F}
     f["gasp"] = gasp
     m = f["maxp"]
-    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 8, 96, 6
+    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 10, 96, 6
     m.maxSizeOfInstructions = max(
         len(fpgm_prog.getBytecode()),
         len(prep_prog.getBytecode()),

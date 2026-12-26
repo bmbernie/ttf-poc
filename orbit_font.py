@@ -37,12 +37,14 @@ def contour(pen, points):
 def prep():
     # Storage layout:
     #   S[0..255]   = round(4096 * sin(tau * i / 128)) (expanded from 31 quarter-wave deltas)
-    #   S[256..259] = cos(yaw), sin(yaw), cos(pitch), sin(pitch) for 128..255 ppem
+    #   S[256..257] = cos(yaw), sin(yaw) for 128..255 ppem
     #   S[260]      = point index cursor during cloud glyph execution
     #   S[261]      = 1 when 128 <= vertical MPPEM < 256 (knot active), else 0
     #   S[262]      = 1 when 80 <= vertical MPPEM < 144 (strip active), else 0
     #   S[263]      = (MPPEM - 80) * 2 for strips
     #   S[264]      = 30080 * 64 = 1,925,120 (numerator for single-DIV perspective)
+    #   S[265..270] = combined 3x3 rotation matrix rows 1 & 2:
+    #                 (-sy*sp, cp, -cy*sp, sy*cp, sp, cy*cp) in Q12
     sines = [round(4096 * sin(tau * i / STEPS)) for i in range(33)]
     deltas = [sines[i] - sines[i - 1] for i in range(1, 32)]
     return program(
@@ -62,8 +64,12 @@ def prep():
             "PUSH[] 256 PUSH[] 2 CINDEX[] PUSH[] 32 ADD[] RS[] WS[]",
             "DUP[] RS[] DUP[] PUSH[] 257 SWAP[] WS[]",
             "PUSH[] 20 MUL[] PUSH[] 4096 DIV[] PUSH[] 128 ADD[]",
-            "PUSH[] 258 PUSH[] 2 CINDEX[] PUSH[] 32 ADD[] RS[] WS[]",
-            "PUSH[] 259 SWAP[] RS[] WS[] POP[]",
+            "PUSH[] 266 PUSH[] 2 CINDEX[] PUSH[] 32 ADD[] RS[] WS[]",
+            "PUSH[] 269 SWAP[] RS[] WS[] POP[]",
+            "PUSH[] 265 PUSH[] 257 RS[] PUSH[] 269 RS[] MUL[] PUSH[] 1 MUL[] NEG[] WS[]",
+            "PUSH[] 267 PUSH[] 256 RS[] PUSH[] 269 RS[] MUL[] PUSH[] 1 MUL[] NEG[] WS[]",
+            "PUSH[] 268 PUSH[] 257 RS[] PUSH[] 266 RS[] MUL[] PUSH[] 1 MUL[] WS[]",
+            "PUSH[] 270 PUSH[] 256 RS[] PUSH[] 266 RS[] MUL[] PUSH[] 1 MUL[] WS[]",
             "EIF[]",
             "MPPEM[] PUSH[] 144 LT[] IF[]",
             "PUSH[] 262 1 WS[]",
@@ -75,14 +81,14 @@ def prep():
 
 
 def _project_one(k):
-    # Consume (x, y, z) on stack in 26.6 px, rotate by S[256..259], project
-    # with a single DIV via S[264], and place diamond points p+4k .. p+4k+3.
+    # Consume (x, y, z) on stack in 26.6 px, rotate by the combined 3x3 matrix
+    # in S[256..257, 265..270], project with a single DIV via S[264], and place
+    # diamond points p+4k .. p+4k+3.
     p_load = "PUSH[] 260 RS[]" if k == 0 else f"PUSH[] 260 RS[] PUSH[] {4 * k} ADD[]"
     return [
         "PUSH[] 3 CINDEX[] PUSH[] 256 RS[] MUL[] PUSH[] 2 CINDEX[] PUSH[] 257 RS[] MUL[] SUB[] PUSH[] 1 MUL[]",
-        "PUSH[] 4 MINDEX[] PUSH[] 257 RS[] MUL[] PUSH[] 3 MINDEX[] PUSH[] 256 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
-        "PUSH[] 3 CINDEX[] PUSH[] 258 RS[] MUL[] PUSH[] 2 CINDEX[] PUSH[] 259 RS[] MUL[] SUB[] PUSH[] 1 MUL[]",
-        "PUSH[] 4 MINDEX[] PUSH[] 259 RS[] MUL[] PUSH[] 3 MINDEX[] PUSH[] 258 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
+        "PUSH[] 4 CINDEX[] PUSH[] 265 RS[] MUL[] PUSH[] 4 CINDEX[] PUSH[] 266 RS[] MUL[] ADD[] PUSH[] 3 CINDEX[] PUSH[] 267 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
+        "PUSH[] 5 MINDEX[] PUSH[] 268 RS[] MUL[] PUSH[] 5 MINDEX[] PUSH[] 269 RS[] MUL[] ADD[] PUSH[] 4 MINDEX[] PUSH[] 270 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
         "PUSH[] 30080 ADD[] PUSH[] 264 RS[] SWAP[] DIV[]",
         "DUP[] PUSH[] 156 MUL[] PUSH[] 1 MUL[] SWAP[]",
         f"DUP[] PUSH[] 4 MINDEX[] MUL[] PUSH[] 1 MUL[] PUSH[] {HEIGHT // 2 * 64} ADD[] SWAP[]",
@@ -183,15 +189,28 @@ def knot(rings):
     return clouds
 
 
-def cloud_glyph(points):
-    pen = TTGlyphPen(None)
+CLOUD_ANCHORS = [(290, 140), (470, 140), (290, 310), (470, 310)]
+
+
+def cloud_glyph(glyphs, points):
+    # Composite references to four anchored diamonds keep every component offset
+    # within signed 8-bit (-128..127) while WE_HAVE_INSTRUCTIONS projects all
+    # flattened points at 128..255 ppem.
+    pen = TTGlyphPen(glyphs)
     for x, y, z in points:
         px, py = (
             round(WIDTH / 2 + x * 470 / (470 + z)),
             round(HEIGHT / 2 + y * 470 / (470 + z)),
         )
-        contour(pen, [(px - 2, py), (px, py + 2), (px + 2, py), (px, py - 2)])
-    # Orientation coefficients live in S[256..259], computed once per size in prep.
+        best = min(
+            range(len(CLOUD_ANCHORS)),
+            key=lambda i: max(
+                abs(px - CLOUD_ANCHORS[i][0]), abs(py - CLOUD_ANCHORS[i][1])
+            ),
+        )
+        ax, ay = CLOUD_ANCHORS[best]
+        pen.addComponent(f"d{best}", (1, 0, 0, 1, px - ax, py - ay))
+    # Orientation matrix lives in S[256..257, 265..270], computed once per size in prep.
     lines = ["PUSH[] 261 RS[] IF[] PUSH[] 260 0 WS[]"]
     for start in range(0, len(points), 16):
         chunk = points[start : start + 16]
@@ -211,10 +230,11 @@ def cloud_glyph(points):
     return glyph
 
 
-def strip(column, face):
-    # A vertical slice through a twisting square prism; logic lives in FDEF 1.
-    pen = TTGlyphPen(None)
-    contour(pen, [(0, 44), (0, 90), (13, 90), (13, 44)])
+def strip(glyphs, column, face):
+    # A vertical slice through a twisting square prism; geometry shares one base
+    # bar via composite reference and logic lives in FDEF 1.
+    pen = TTGlyphPen(glyphs)
+    pen.addComponent("bar", (1, 0, 0, 1, 0, 0))
     phase = (column * 2 + 32 * face) % 128
     glyph = pen.glyph()
     glyph.program = program([f"PUSH[] {column} {phase} 1 CALL[]"])
@@ -233,6 +253,13 @@ def layers(chunks=1):
 
 def build(path=FONT, rings=144, chunks=1):
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
+    for i, (ax, ay) in enumerate(CLOUD_ANCHORS):
+        p = TTGlyphPen(None)
+        contour(p, [(ax - 2, ay), (ax, ay + 2), (ax + 2, ay), (ax, ay - 2)])
+        glyphs[f"d{i}"] = p.glyph()
+    bar = TTGlyphPen(None)
+    contour(bar, [(0, 44), (0, 90), (13, 90), (13, 44)])
+    glyphs["bar"] = bar.glyph()
     cmap = {}
     clouds = knot(rings)
     for name, part, code in layers(chunks):
@@ -241,21 +268,34 @@ def build(path=FONT, rings=144, chunks=1):
         end = (part + 1) * len(cloud) // chunks
         key = name if part == 0 else f"{name}{part}"
         cmap[code] = key
-        glyphs[key] = cloud_glyph(cloud[start:end])
+        glyphs[key] = cloud_glyph(glyphs, cloud[start:end])
     for face in range(4):
         for x in range(COLS):
             code = BASE + face * COLS + x
             name = f"strip{face}_{x}"
             cmap[code] = name
-            glyphs[name] = strip(x, face)
+            glyphs[name] = strip(glyphs, x, face)
     fb = FontBuilder(128, isTTF=True)
     fb.setupGlyphOrder(list(glyphs))
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
+    for g in fb.font["glyf"].glyphs.values():
+        if not g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
+    for g in fb.font["glyf"].glyphs.values():
+        if g.isComposite():
+            g.recalcBounds(fb.font["glyf"])
     fb.setupHorizontalMetrics(
         {
-            k: (WIDTH if k[0] in LAYERS else 32, getattr(g, "xMin", 0))
-            for k, g in glyphs.items()
+            k: (
+                0
+                if k in ("bar", "d0", "d1", "d2", "d3")
+                else WIDTH
+                if k[0] in LAYERS
+                else 32,
+                getattr(fb.font["glyf"][k], "xMin", 0),
+            )
+            for k in glyphs
         }
     )
     fb.setupHorizontalHeader(ascent=128, descent=0)
@@ -266,7 +306,8 @@ def build(path=FONT, rings=144, chunks=1):
             "fullName": "Orbit Loom",
             "psName": "OrbitLoom",
             "uniqueFontIdentifier": "OrbitLoom-1",
-        }
+        },
+        mac=False,
     )
     fb.setupOS2(sTypoAscender=128, sTypoDescender=0, usWinAscent=128, usWinDescent=0)
     fb.setupPost(keepGlyphNames=False)
@@ -281,7 +322,7 @@ def build(path=FONT, rings=144, chunks=1):
     gasp.gaspRange = {0xFFFF: 0x000F}
     fb.font["gasp"] = gasp
     m = fb.font["maxp"]
-    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 265, 80, 4
+    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 271, 80, 4
     m.maxSizeOfInstructions = max(
         len(prep_prog.getBytecode()),
         len(fpgm_prog.getBytecode()),

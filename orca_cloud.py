@@ -129,16 +129,21 @@ def stroke(x):
     return round(55 * t * t * cos(3.5 * t)), round(55 * t * t * sin(3.5 * t))
 
 
+DIAMOND_ANCHORS = [(12, 256), (256, 256), (436, 256), (256, 146)]
+
+
 def add_cloud(glyphs, cmap, variations):
-    # Reuse one tiny (256, 256)-centred diamond outline so component offsets stay
-    # near zero (8-bit encoding where possible) and symmetric axes use one tuple.
-    dot = TTGlyphPen(None)
-    dot.moveTo((254, 256))
-    for p in [(256, 258), (258, 256), (256, 254)]:
-        dot.lineTo(p)
-    dot.closePath()
-    glyphs["diamond"] = dot.glyph()
-    variations["diamond"] = []
+    # Four anchored diamond glyphs keep every component offset within signed
+    # 8-bit (-128..127), and symmetric axes use one full-span tuple.
+    for i, (ax, ay) in enumerate(DIAMOND_ANCHORS):
+        dot = TTGlyphPen(None)
+        dot.moveTo((ax - 2, ay))
+        for p in [(ax, ay + 2), (ax + 2, ay), (ax, ay - 2)]:
+            dot.lineTo(p)
+        dot.closePath()
+        name = f"d2_{i}"
+        glyphs[name] = dot.glyph()
+        variations[name] = []
     for key, points in surfaces().items():
         strokes = [stroke(x) for x, y, z in points]
         axis_deltas = {
@@ -159,7 +164,15 @@ def add_cloud(glyphs, cmap, variations):
                 - (a if "WAVE" in active else 0)
                 - (b if "BEAT" in active else 0)
             )
-            pen.addComponent("diamond", (1, 0, 0, 1, bx, by))
+            best = min(
+                range(len(DIAMOND_ANCHORS)),
+                key=lambda i: max(
+                    abs(bx - (DIAMOND_ANCHORS[i][0] - 256)),
+                    abs(by - (DIAMOND_ANCHORS[i][1] - 256)),
+                ),
+            )
+            ax, ay = DIAMOND_ANCHORS[best]
+            pen.addComponent(f"d2_{best}", (1, 0, 0, 1, bx - (ax - 256), by - (ay - 256)))
         glyphs[key] = pen.glyph()
         cmap[ord(key)] = key
         variations[key] = [

@@ -196,7 +196,7 @@ def main():
     fb.setupHorizontalHeader(ascent=900, descent=-124)
     fb.setupNameTable(dict(familyName="Phase Coast", styleName="Regular",
                            psName="PhaseCoast-Regular", fullName="Phase Coast Regular",
-                           uniqueFontIdentifier="PhaseCoast-Regular-1.0"))
+                           uniqueFontIdentifier="PhaseCoast-Regular-1.0"), mac=False)
     fb.setupOS2(sTypoAscender=900, sTypoDescender=-124, usWinAscent=900, usWinDescent=124)
     fb.setupPost()
     fb.setupMaxp()
