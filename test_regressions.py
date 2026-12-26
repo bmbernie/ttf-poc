@@ -37,8 +37,8 @@ def run_in_ft(version, code):
 
 class TestLiveDiagnostics(unittest.TestCase):
     def test_internal_registers_stay_out_of_scene(self):
-        from doom_live import scope_registers
-        from font_state import Registers
+        from demos.doom.live.doom_live import scope_registers
+        from demos.font_state import Registers
 
         regs = Registers()
         regs.add("clock", "var(--tick)")
@@ -52,9 +52,9 @@ class TestLiveDiagnostics(unittest.TestCase):
             )
 
     def test_instrumentation_stays_in_private_copy(self):
-        from debug_live import instrument
+        from demos.doom.live.debug_live import instrument
 
-        source = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
+        source = (ROOT / "demos/doom/live/doom_live.template.html").read_text(encoding="utf8")
         self.assertNotIn("<script", source)
         self.assertNotIn("script-src", source)
         page = instrument(source)
@@ -65,7 +65,7 @@ class TestLiveDiagnostics(unittest.TestCase):
             instrument("<main></main>")
 
     def test_replay_preserves_repeat_timing_and_stuck_history(self):
-        from debug_live import replay_plan
+        from demos.doom.live.debug_live import replay_plan
 
         def event(t, key, before, action="down"):
             return {"t": t, "type": action, "key": key, "before": list(before)}
@@ -110,7 +110,7 @@ class TestLiveDiagnostics(unittest.TestCase):
             replay_plan(data)
 
     def test_replay_focus_boundary_and_truncated_hold(self):
-        from debug_live import replay_plan
+        from demos.doom.live.debug_live import replay_plan
 
         data = {
             "version": 1,
@@ -133,10 +133,10 @@ class TestLiveDiagnostics(unittest.TestCase):
 class TestPhaseCoastRegressions(unittest.TestCase):
     def test_post_table_contracts(self):
         # webfont.py looks up font['glyf']['sunset'], so PhaseCoast.ttf must keep post v2.0.
-        pc = TTFont(ROOT / "PhaseCoast.ttf")
+        pc = TTFont(ROOT / "demos/phase_coast/PhaseCoast.ttf")
         self.assertEqual(pc["post"].formatType, 2.0)
         self.assertIn("sunset", pc.getGlyphOrder())
-        pcw = TTFont(ROOT / "PhaseCoastWeb.ttf")
+        pcw = TTFont(ROOT / "demos/phase_coast/PhaseCoastWeb.ttf")
         self.assertEqual(pcw["post"].formatType, 3.0)
         name_ids = {r.nameID for r in pcw["name"].names if r.platformID == 3}
         for axis in pcw["fvar"].axes:
@@ -146,7 +146,7 @@ class TestPhaseCoastRegressions(unittest.TestCase):
         # Catch missing SVTCA[0] / SROUND resets between prep and glyf, plus LOOPCALL limits.
         code = """
 import freetype as ft
-face = ft.Face("PhaseCoast.ttf")
+face = ft.Face("demos/phase_coast/PhaseCoast.ttf")
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
 face.set_pixel_sizes(512, 512)
 face.load_char("A", FLAGS)
@@ -170,8 +170,8 @@ assert len(waves) == 96, len(waves)
         # Verify the 2-tuple (-1, -1, 1) gvar in PhaseCoastWeb.ttf matches PhaseCoast.ttf.
         code = """
 import math, freetype as ft
-vm = ft.Face("PhaseCoast.ttf")
-web = ft.Face("PhaseCoastWeb.ttf")
+vm = ft.Face("demos/phase_coast/PhaseCoast.ttf")
+web = ft.Face("demos/phase_coast/PhaseCoastWeb.ttf")
 web.set_pixel_sizes(512, 512)
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
 worst = 0.0
@@ -193,7 +193,7 @@ assert worst <= 1.0, worst
 
 class TestWinterWonderlandRegressions(unittest.TestCase):
     def test_composite_lights_bounds_and_hmtx(self):
-        font = TTFont(ROOT / "WinterWonderland.ttf")
+        font = TTFont(ROOT / "demos/winter_wonderland/WinterWonderland.ttf")
         glyph_l = font["glyf"]["L"]
         self.assertTrue(glyph_l.isComposite())
         self.assertEqual(font["hmtx"]["L"], (800, glyph_l.xMin))
@@ -201,7 +201,7 @@ class TestWinterWonderlandRegressions(unittest.TestCase):
     def test_probe_and_snow_strips_across_ft_versions(self):
         code = """
 import freetype as ft
-face = ft.Face("WinterWonderland.ttf")
+face = ft.Face("demos/winter_wonderland/WinterWonderland.ttf")
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
 for sz in (16, 24, 32, 48, 64, 96, 128):
     face.set_pixel_sizes(sz, sz)
@@ -220,7 +220,7 @@ for frame in (0, 7, 15, 31):
 class TestOrbitLoomRegressions(unittest.TestCase):
     def test_composite_lsb_and_8bit_offsets(self):
         # Catch composite SCFS horizontal drift (lsb must equal xMin) and 16-bit offset regressions.
-        font = TTFont(ROOT / "OrbitLoom.ttf")
+        font = TTFont(ROOT / "demos/orbit_loom/OrbitLoom.ttf")
         glyf = font["glyf"]
         hmtx = font["hmtx"]
         cmap = font.getBestCmap()
@@ -238,11 +238,11 @@ class TestOrbitLoomRegressions(unittest.TestCase):
             self.assertEqual(hmtx[gname][1], g.xMin)
 
     def test_v35_full_verify_and_v38_v40_strips(self):
-        run_in_ft(35, 'import freetype as ft; from orbit import verify; verify(ft.Face("OrbitLoom.ttf"))')
+        run_in_ft(35, 'import freetype as ft; from demos.orbit_loom.orbit import verify; verify(ft.Face("demos/orbit_loom/OrbitLoom.ttf"))')
         strip_code = """
 import freetype as ft
-from orbit_font import BASE, COLS
-face = ft.Face("OrbitLoom.ttf")
+from demos.orbit_loom.orbit_font import BASE, COLS
+face = ft.Face("demos/orbit_loom/OrbitLoom.ttf")
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
 for frame in range(0, 64, 4):
     face.set_pixel_sizes(80 + frame, 80 + frame)
@@ -270,7 +270,7 @@ for ch in "ABC":
 
     def test_chunked_build_and_remainder_path(self):
         # Ensure rings != 144 and chunks > 1 (using FDEF 2 remainder path) build and run cleanly.
-        from orbit_font import build
+        from demos.orbit_loom.orbit_font import build
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "chunked.ttf"
@@ -279,7 +279,7 @@ for ch in "ABC":
                 35,
                 f"""
 import freetype as ft
-from orbit_font import layers
+from demos.orbit_loom.orbit_font import layers
 face = ft.Face({str(path)!r})
 face.set_pixel_sizes(128, 150)
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
@@ -294,8 +294,8 @@ assert total == 38 * 12 * 4, total
 
 class TestAfterglowRegressions(unittest.TestCase):
     def test_multi_anchor_8bit_offsets_and_budget(self):
-        raw = (ROOT / "Afterglow.ttf").read_bytes()
-        page = (ROOT / "afterglow.html").read_bytes()
+        raw = (ROOT / "demos/afterglow/Afterglow.ttf").read_bytes()
+        page = (ROOT / "demos/afterglow/afterglow.html").read_bytes()
         self.assertLessEqual(len(raw), 65536)
         self.assertLessEqual(len(page), 65536)
         font = TTFont(io.BytesIO(raw))
@@ -316,7 +316,7 @@ class TestAfterglowRegressions(unittest.TestCase):
     def test_verify_afterglow_across_ft_versions(self):
         check = """
 import ctypes
-import verify_afterglow
+from demos.afterglow import verify_afterglow
 import freetype as ft
 lib = ft.raw._lib
 got = ctypes.c_uint(0)
@@ -332,8 +332,8 @@ verify_afterglow.main()
 
 class TestDoomTypeRegressions(unittest.TestCase):
     def test_sha256_and_zero_table_thrust_glyph(self):
-        raw = (ROOT / "DoomType.ttf").read_bytes()
-        expected = (ROOT / "doom/font.sha256").read_text().strip()
+        raw = (ROOT / "demos/doom/native/DoomType.ttf").read_bytes()
+        expected = (ROOT / "demos/doom/native/src/font.sha256").read_text().strip()
         self.assertEqual(hashlib.sha256(raw).hexdigest(), expected)
         font = TTFont(io.BytesIO(raw))
         cmap = font.getBestCmap()
@@ -345,10 +345,10 @@ class TestDoomTypeRegressions(unittest.TestCase):
         self.assertTrue(-32768 <= hhea.xMaxExtent <= 32767)
 
     def test_verify_doom_v35_and_pedantic_load_v38_v40(self):
-        run_in_ft(35, "import verify_doom; verify_doom.main()")
+        run_in_ft(35, "from demos.doom.native import verify_doom; verify_doom.main()")
         pedantic_load = """
 import freetype as ft
-face = ft.Face("DoomType.ttf")
+face = ft.Face("demos/doom/native/DoomType.ttf")
 face.set_pixel_sizes(64, 64)
 face.set_var_blend_coords([0] * 9)
 FLAGS = ft.FT_LOAD_PEDANTIC | ft.FT_LOAD_NO_AUTOHINT
@@ -364,8 +364,8 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
     def test_art_tracer_holes_saddles_composite_dedup_and_prune(self):
         # Covers: holes, 4-way saddle vertices, canonical loop rotation, translation-invariant
         # composite deduplication, and prune_art() keeping base glyphs when first owner is dropped.
-        from doom_live import prune_art
-        from doom_web import SCALE, Art, sheet
+        from demos.doom.live.doom_live import prune_art
+        from demos.doom.hangar.doom_web import SCALE, Art, sheet
 
         pal = bytes(c for c in range(256) for _ in range(3))
         art = Art({"PLAYPAL": pal})
@@ -451,7 +451,7 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
                 self.assertEqual(rendered, expected, f"Mismatch on {name}/{gname}")
 
     def test_font_state_lookup_and_store_optimizations(self):
-        from font_state import FontProgram, Lookup, Registers
+        from demos.font_state import FontProgram, Lookup, Registers
 
         # Row dedup + constant-row collapse
         prog = FontProgram()
@@ -482,9 +482,9 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
         self.assertNotIn("*(0)", bus)
 
     def test_doom_live_machine_and_combat_wiring(self):
-        from doom_level import Door
-        from doom_live import combat, controls, doors, encode, machine
-        from doom_web import Art
+        from demos.doom.live.doom_level import Door
+        from demos.doom.live.doom_live import combat, controls, doors, encode, machine
+        from demos.doom.hangar.doom_web import Art
 
         class DummyLevel:
             width, height, step = 16, 16, 8
@@ -550,18 +550,18 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
 
     def test_doom_web_keeps_post_v2_glyph_names(self):
         # verify_doom_web.py indexes glyph names via ttf.getGlyphOrder(), requiring post v2.0.
-        src = (ROOT / "doom_web.py").read_text(encoding="utf-8")
+        src = (ROOT / "demos/doom/hangar/doom_web.py").read_text(encoding="utf-8")
         self.assertIn("fb.setupPost()", src)
         self.assertNotIn("setupPost(keepGlyphNames=False)", src)
 
     def test_winter_html_embeds_ofl_license(self):
-        html = (ROOT / "winter.html").read_text(encoding="utf-8")
+        html = (ROOT / "demos/winter_wonderland/winter.html").read_text(encoding="utf-8")
         self.assertIn("SIL OPEN FONT LICENSE", html)
         self.assertNotIn("{{LICENSE}}", html)
 
     def test_font_program_build_accepts_unregistered_outlines(self):
         from fontTools.ttLib.tables._g_l_y_f import Glyph
-        from font_state import FontProgram
+        from demos.font_state import FontProgram
 
         prog = FontProgram()
         font = prog.build(outlines={"extra": Glyph()})
@@ -572,9 +572,9 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
         self.assertEqual(rt["maxp"].numGlyphs, 2)
 
     def test_doom_live_pickup_rounding_priority_and_cooldown(self):
-        from doom_level import Door
-        from doom_live import combat, controls
-        from doom_web import Art
+        from demos.doom.live.doom_level import Door
+        from demos.doom.live.doom_live import combat, controls
+        from demos.doom.hangar.doom_web import Art
 
         class TwoPickupLevel:
             width, height, step = 16, 16, 8
@@ -619,13 +619,13 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
         self.assertIn("min(1,round(var(--cool),1) + var(--firing))", bus_html)
 
         # Offline doom.template.html prevents Enter form submit and isolates #hints from reset
-        tpl = (ROOT / "doom.template.html").read_text(encoding="utf-8")
+        tpl = (ROOT / "demos/doom/hangar/doom.template.html").read_text(encoding="utf-8")
         self.assertIn('<button type="submit" disabled hidden', tpl)
         self.assertIn('id="hints" form="none"', tpl)
 
     def test_doom_level_nul_names_single_subsector_sight_and_validation(self):
         import struct
-        from doom_level import Level, name
+        from demos.doom.live.doom_level import Level, name
 
         self.assertEqual(name(b"E1M1\x00\xff\xfe\x01"), "E1M1")
 
@@ -687,8 +687,8 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
                 Level(bad)
 
     def test_replay_plan_same_ms_idle_and_schema_validation(self):
-        from debug_live import replay_plan
-        from probe_dom import CONTROLS, fixture
+        from demos.doom.live.debug_live import replay_plan
+        from demos.doom.live.probe_dom import CONTROLS, fixture
 
         # Same-ms idle sample must not drop the initiating press at t == idle
         data = {

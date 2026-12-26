@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phase Coast · TrueType demo</title>
+<link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+<link rel="stylesheet" href="assets/fonts.css">
+<style>
+* { box-sizing:border-box }
+body { margin:0; min-height:100svh; display:grid; place-items:center; background:#090817; color:#fff3e4; font:15px system-ui }
+main { width:min(94vw,960px); padding:32px 0 }
+header, footer { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap }
+h1 { font:italic 800 clamp(28px,5vw,48px)/1 system-ui; letter-spacing:-.06em; margin:0 }
+small { color:#65e7ef; font:12px monospace; letter-spacing:.12em }
+svg { display:block; width:100%; background:#0b0721; margin:24px 0; border-radius:12px; overflow:hidden }
+label { cursor:pointer; display:flex; align-items:center; gap:8px }
+input { accent-color:#ff6683; width:18px; height:18px; margin:0 }
+p { font-size:14px; line-height:1.5; color:#b8b5d4 }
+.native, main:has(#native:checked) .web { display:none }
+main:has(#native:checked) .native { display:block }
+g {
+  font:512px PhaseCoastWeb;
+  animation:clock 4.8s steps(96,end) infinite;
+}
+text {
+  /* Unitless size, including on browsers without CSS length division. */
+  --px:tan(atan2(1em, 1px));
+  --angle:calc((var(--px) - 512) * 1turn / 96);
+  font-variation-settings:"COSI" cos(var(--angle)), "SINE" sin(var(--angle));
+  transform:scale(calc(512 / var(--px)));
+}
+@keyframes clock { to { font-size:608px } }
+main:has(#native:checked) text { font-family:PhaseCoast; font-variation-settings:normal; transform:scaleX(calc(512 / var(--px))) }
+main:has(#pause:checked) g { animation-play-state:paused }
+</style>
+<main>
+<header><h1>Phase Coast</h1><small>01 GLYPH &nbsp; / &nbsp; 96 FRAMES</small></header>
+<svg viewBox="0 0 800 450" role="img" aria-label="A striped sunset over rolling neon waves">
+  <defs>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#ffe77b"/><stop offset=".46" stop-color="#ff386c"/>
+      <stop offset=".72" stop-color="#9854ff"/><stop offset="1" stop-color="#3ef3ff"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 450)"><text fill="url(#light)">A</text></g>
+</svg>
+<footer>
+<label><input type="checkbox" id="native">Test original TTF</label>
+<label><input type="checkbox" id="pause">Pause</label>
+</footer>
+<p class="web">CSS cycles the font size from 512 to 607 px. Two variable font axes turn that size into wave motion.</p>
+<p class="native">The original glyph reads the size directly. Still water means the browser may have skipped hinting or used a different pixel size.</p>
+</main>
+</html>
