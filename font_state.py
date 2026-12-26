@@ -202,12 +202,23 @@ class Lookup:
             raise ValueError("Duplicate table codepoint")
         root = f"lut{self.code}"
         program.cmap[self.code] = root
-        rows = {
-            f"{root}r{i}": [program.value(n) for n in row]
-            for i, row in enumerate(self.rows)
-        }
-        program.feature(self.row_tag, {root: list(rows)})
-        program.feature(self.column_tag, rows)
+        row_order = []
+        row_cache = {}
+        rows = {}
+        for row in self.rows:
+            if len(set(row)) == 1:
+                # Constant row needs no second-stage column lookup.
+                row_order.append(program.value(row[0]))
+                continue
+            rkey = row_cache.get(row)
+            if rkey is None:
+                rkey = f"{root}r{len(row_cache)}"
+                row_cache[row] = rkey
+                rows[rkey] = [program.value(n) for n in row]
+            row_order.append(rkey)
+        program.feature(self.row_tag, {root: row_order})
+        if rows:
+            program.feature(self.column_tag, rows)
 
     def select(self, row, column):
         return f"""<span style='font-feature-settings:"{self.row_tag}" calc(1 + ({row})),"{self.column_tag}" calc(1 + ({column}))'>&#x{self.code:x};</span>"""
@@ -243,8 +254,16 @@ class Registers:
         """
         expr = f"round(var(--{name}),1)"
         for gate, value in reversed(writes):
+            g = str(gate).strip()
+            v = str(value).strip()
+            if g == "1":
+                expr = v
+                continue
             select = f"clamp(0,round(({gate}),1),1)"
-            expr = f"({select}*({value}) + (1 - {select})*({expr}))"
+            if v == "0":
+                expr = f"((1 - {select})*({expr}))"
+            else:
+                expr = f"({select}*({value}) + (1 - {select})*({expr}))"
         self.add(name, expr, initial=initial, scale=scale)
 
     def mapped(self, name, table, *, row="0", column=None, initial=0):

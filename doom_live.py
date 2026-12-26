@@ -154,21 +154,27 @@ def machine(level, art, codes):
     feature("ybnk", {"grid": list(blocks)})
     feature("ypos", blocks)
     feature("xbnk", row_defs)
+    # Cells with height == mask already have advance EM - mask and need no sght rule;
+    # reuse out{height} directly instead of allocating a separate cell glyph.
+    def cell_glyph(pair):
+        height, mask = pair
+        if height == mask:
+            return value(height)
+        return results.setdefault(pair, f"cell{len(results)}")
+
     feature(
         "xpos",
         {
-            key: [results.setdefault(n, f"cell{len(results)}") for n in strip]
+            key: [cell_glyph(n) for n in strip]
             for strip, key in chunks.items()
         },
     )
     for (height, mask), key in results.items():
         widths[key] = EM - height
-    # sght is a boolean 0/1 feature: SingleSubst is smaller and faster than AlternateSubst,
-    # and cells with height == mask already have advance width EM - mask.
+    # sght is a boolean 0/1 feature: SingleSubst is smaller and faster than AlternateSubst.
     sght_rules = [
         f"sub {key} by {value(mask)};"
         for (height, mask), key in results.items()
-        if height != mask
     ]
     if sght_rules:
         features.append("feature sght {\n" + "\n".join(sght_rules) + "\n} sght;")
@@ -483,6 +489,7 @@ def combat(level, art, regs):
             sprite(t, key)
     pickups = {2011: "STIMA0", 2012: "MEDIA0", 2007: "CLIPA0", 2048: "AMMOA0"}
     events = {"used": ["0"], "wounds": ["0"]}
+    taken_ids = []
     for n, t in enumerate(level.things):
         if (
             t[3] not in pickups
@@ -497,6 +504,7 @@ def combat(level, art, regs):
 --take{n}:calc(var(--playing)*(1 - round(var(--taken{n}),1))*min(1,round(var(--{key}),1))*clamp(0,36 - hypot({x} - var(--px),{y} - var(--py)),1));
 """)
         regs.store(f"taken{n}", [(f"var(--take{n})", 1)])
+        taken_ids.append(n)
         events[key].append(f"var(--take{n})")
         sprite(t, pickups[t[3]], f"calc(1 - round(var(--taken{n}),1))")
     for n, t in enumerate(level.guards):
@@ -563,7 +571,7 @@ def combat(level, art, regs):
     # A pickup takes precedence over damage or a shot on the same tick.
     for key, event, op in (("wounds", "hurt", 2), ("used", "shoot", 3)):
         counter(regs, key, f"max(var(--{event}),{op}*max({','.join(events[key])}))")
-    return "".join(sprites), "".join(rules)
+    return "".join(sprites), "".join(rules), taken_ids
 
 
 def _num(v, digits=2):
@@ -670,7 +678,7 @@ def build():
     world = scene(level, art)
     art.hud(first_ammo=0, max_hp=4)
     art.sprites(monsters=False)
-    sprites, rules = combat(level, art, regs)
+    sprites, rules, taken_ids = combat(level, art, regs)
     rules += doors(level, regs)
     # Compute shared values once, instead of expanding the entire CSS
     # expression tree into every combat, movement and rendering rule.
@@ -720,6 +728,8 @@ def build():
         "pz",
         "nx",
         "ny",
+        "gx",
+        "gy",
         "sy",
         "cy",
         "mask",
@@ -729,6 +739,7 @@ def build():
         "side",
         "firing",
         "shoot",
+        "flash",
         "nearest",
     ]
     for key in ACTIONS:
@@ -747,8 +758,10 @@ def build():
         )
     for door in level.panels:
         derived.extend(
-            f"{prefix}{door.sector}" for prefix in ("near", "open", "target")
+            f"{prefix}{door.sector}" for prefix in ("near", "open", "request", "target")
         )
+    for n in taken_ids:
+        derived.append(f"take{n}")
     for i in range(len(level.guards)):
         derived.extend(
             f"{key}{i}"
@@ -760,6 +773,7 @@ def build():
                 "aim",
                 "range",
                 "attack",
+                "chase",
                 "walk",
                 "alive",
             )
