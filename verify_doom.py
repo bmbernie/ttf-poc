@@ -6,7 +6,7 @@ import re
 from random import Random
 from zipfile import ZipFile
 
-os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+os.environ.setdefault("FREETYPE_PROPERTIES", "truetype:interpreter-version=35")
 
 import freetype as ft
 

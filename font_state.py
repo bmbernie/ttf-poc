@@ -139,11 +139,14 @@ class FontProgram:
         self.features.append(f"}} {tag};")
 
     def build(self, family="State Engine", outlines=None):
-        glyphs = {k: Glyph() for k in self.widths}
+        widths = dict(self.widths)
+        glyphs = {k: Glyph() for k in widths}
         if outlines:
             glyphs.update(outlines)
+            for k in outlines:
+                widths.setdefault(k, 0)
         fb = FontBuilder(EM, isTTF=True)
-        fb.setupGlyphOrder(list(self.widths))
+        fb.setupGlyphOrder(list(widths))
         fb.setupCharacterMap(self.cmap)
         fb.setupGlyf(glyphs)
         # Compute component bounds before composite bearings.
@@ -154,7 +157,7 @@ class FontProgram:
         fb.setupHorizontalMetrics(
             {
                 k: (val, getattr(fb.font["glyf"][k], "xMin", 0))
-                for k, val in self.widths.items()
+                for k, val in widths.items()
             }
         )
         fb.setupHorizontalHeader(ascent=EM, descent=0)

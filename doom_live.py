@@ -395,8 +395,12 @@ def keyboard(regs):
             for k in ACTIONS
             if k != key
         )
-        age = " + ".join(
-            f"{3 - j}*max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)
+        age = (
+            "max("
+            + ",".join(
+                f"{3 - j}*max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)
+            )
+            + ")"
         )
         rules.append(f"""
 --pop{key}:clamp(0,var(--remove) - ({above}),1);
@@ -441,7 +445,10 @@ def controls(level):
             content=f"""<span style='font-feature-settings:"ybnk" calc(1 + round(down,var(--gy)/64,1)),"ypos" calc(1 + mod(var(--gy),64)),"xbnk" calc(1 + round(down,var(--gx)/64,1)),"xpos" calc(1 + mod(var(--gx),64)),"sght" {flag}'>&#xf004;</span>""",
         )
     regs.add("prevSeen", "var(--mask)")
-    regs.add("cool", "mod((round(var(--cool),1) + var(--pulse))*var(--firing),15)")
+    regs.add(
+        "cool",
+        "mod(round(var(--cool),1) + var(--pulse)*min(1,round(var(--cool),1) + var(--firing)),15)",
+    )
     regs.store("won", [("var(--exit)", 1)])
     return regs
 
@@ -460,7 +467,7 @@ def doors(level, regs):
         l, t, r, b = door.bounds
         # Test the same proposed position as the font's floor lookup.
         rules.append(f"""
---near{i}:clamp(0,98 - hypot(max(0,{l} - var(--px),var(--px) - {r}),max(0,{t} - var(--py),var(--py) - {b})),1);
+--near{i}:clamp(0,98 - round(hypot(max(0,{l} - var(--px),var(--px) - {r}),max(0,{t} - var(--py),var(--py) - {b})),1),1);
 --inside{i}:clamp(0,min(var(--newX) - {l - 14},{r + 14} - var(--newX),var(--newY) - {t - 14},{b + 14} - var(--newY)),1);
 --open{i}:clamp(0,round(var(--lift{i}),1) - 55,1);
 --request{i}:calc(var(--near{i})*max(var(--use)*var(--fresh),var(--spaceUp),var(--space))*var(--playing)*(1 - var(--map)));
@@ -560,8 +567,15 @@ def combat(level, art, regs):
             continue
         key = "used" if t[3] in (2007, 2048) else "wounds"
         x, y = level.xy(t)
+        prior = [e for e in events[key] if e != "0"]
+        if not prior:
+            earlier = ""
+        elif len(prior) == 1:
+            earlier = f"*(1 - {prior[0]})"
+        else:
+            earlier = f"*(1 - max({','.join(prior)}))"
         rules.append(f"""
---take{n}:calc(var(--playing)*(1 - round(var(--taken{n}),1))*min(1,round(var(--{key}),1))*clamp(0,36 - hypot({x} - var(--px),{y} - var(--py)),1));
+--take{n}:calc(var(--playing)*(1 - round(var(--taken{n}),1))*min(1,round(var(--{key}),1))*clamp(0,36 - round(hypot({x} - var(--px),{y} - var(--py)),1),1){earlier});
 """)
         regs.store(f"taken{n}", [(f"var(--take{n})", 1)])
         taken_ids.append(n)
@@ -623,7 +637,7 @@ def combat(level, art, regs):
         )
     x, y = level.xy(level.switches[0])
     rules.append(f"""
---exit:calc(clamp(0,62 - hypot({x} - var(--px),{y} - var(--py)),1)*var(--playing));
+--exit:calc(clamp(0,62 - round(hypot({x} - var(--px),{y} - var(--py)),1),1)*var(--playing));
 --nearest:min({",".join(targets)});
 --kills:calc({" + ".join(kills)});
 --hurt:calc(var(--pulse)*var(--playing)*min(1,{" + ".join(attacks)}));
@@ -839,6 +853,10 @@ def build():
         "shoot",
         "flash",
         "nearest",
+        "hurt",
+        "exit",
+        "prompt",
+        "kills",
     ]
     for key in ACTIONS:
         derived.extend(
@@ -856,7 +874,8 @@ def build():
         )
     for door in level.panels:
         derived.extend(
-            f"{prefix}{door.sector}" for prefix in ("near", "open", "request", "target")
+            f"{prefix}{door.sector}"
+            for prefix in ("near", "inside", "open", "request", "target")
         )
     for n in taken_ids:
         derived.append(f"take{n}")
@@ -868,6 +887,7 @@ def build():
                 "dy",
                 "sight",
                 "depth",
+                "across",
                 "aim",
                 "range",
                 "attack",

@@ -49,6 +49,7 @@ button:hover{color:#fff}
 <header><div><span class="brand" aria-label="Doom">&#xE000;</span><section><small>E1M1</small><h1>Hangar</h1></section></div>
 <aside><b class="on">KEYBOARD ACTIVE</b><b class="off">CLICK TO PLAY</b>TURN-BASED EDITION</aside></header>
 <form>
+<button type="submit" disabled hidden aria-hidden="true"></button>
 <label class="screen"><input class="game" pattern="[a-zA-Z]*" aria-label="Hangar game. Type commands to play." autofocus spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="r"><span class="invalid">Use letter keys only. Undo with Backspace or reset below.</span></label>
 <div class="keys">
 <span><kbd>W</kbd><kbd>S</kbd> Move</span>
@@ -59,7 +60,7 @@ button:hover{color:#fff}
 <span><kbd>Backspace</kbd> Undo</span>
 <span><kbd>R</kbd> Restart</span>
 </div>
-<footer><span>Clear the guards and reach the exit. Moving under fire costs 25 HP.</span><div class="settings"><label><input type="checkbox" id="hints" checked>Hints</label><button type="reset">Reset ↻</button></div></footer>
+<footer><span>Clear the guards and reach the exit. Moving under fire costs 25 HP.</span><div class="settings"><label><input type="checkbox" id="hints" form="none" checked>Hints</label><button type="reset">Reset ↻</button></div></footer>
 </form>
 </main>
 </html>

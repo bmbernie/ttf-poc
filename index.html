@@ -30,7 +30,7 @@ text {
   transform:scale(calc(512 / var(--px)));
 }
 @keyframes clock { to { font-size:608px } }
-main:has(#native:checked) text { font-family:PhaseCoast; font-variation-settings:normal }
+main:has(#native:checked) text { font-family:PhaseCoast; font-variation-settings:normal; transform:scaleX(calc(512 / var(--px))) }
 main:has(#pause:checked) g { animation-play-state:paused }
 </style>
 <main>

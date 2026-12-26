@@ -627,21 +627,24 @@ def verify_diagnostics():
         logs = Path(tmp) / "traces"
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)
-            page = open_game(browser, Path(tmp), logs)
-            status = page.locator("#status")
-            status.filter(has_text="Watching").wait_for(timeout=5000)
-            page.keyboard.press("z")
-            page.wait_for_timeout(250)
-            page.add_style_tag(content="main{--blocked:1!important}")
-            page.keyboard.down("w")
-            page.locator("#game").filter(has_text="W").wait_for(timeout=5000)
-            status.filter(has_text="1 saved").wait_for(timeout=5000)
-            page.add_style_tag(content="main{--pressd:1!important}")
-            status.filter(has_text="2 saved").wait_for(timeout=5000)
-            page.keyboard.press("x")
-            status.filter(has_text="3 saved").wait_for(timeout=5000)
-            page.keyboard.up("w")
-            browser.close()
+            try:
+                page = open_game(browser, Path(tmp), logs)
+                status = page.locator("#status")
+                status.filter(has_text="Watching").wait_for(timeout=5000)
+                page.keyboard.press("z")
+                page.wait_for_timeout(250)
+                page.add_style_tag(content="main{--blocked:1!important}")
+                page.wait_for_timeout(200)
+                page.keyboard.down("w")
+                page.locator("#game").filter(has_text="W").wait_for(timeout=5000)
+                status.filter(has_text="1 saved").wait_for(timeout=5000)
+                page.add_style_tag(content="main{--pressd:1!important}")
+                status.filter(has_text="2 saved").wait_for(timeout=5000)
+                page.keyboard.press("x")
+                status.filter(has_text="3 saved").wait_for(timeout=5000)
+                page.keyboard.up("w")
+            finally:
+                browser.close()
         blocked, auto, manual = sorted(logs.glob("trace-*.json"))
         report = json.loads(blocked.read_text(encoding="utf8"))
         assert report["reason"] == "blocked movement", report["reason"]
@@ -673,21 +676,23 @@ def replay_traces(page, start, path):
     count = 0
     failed = []
     for trace in paths:
-        data = json.loads(trace.read_text(encoding="utf8"))
-        if path in ("latest", "all") and data["reason"] not in (
-            "extra action",
-            "missing action",
-        ):
-            continue
-        count += 1
         try:
+            data = json.loads(trace.read_text(encoding="utf8"))
+            if not isinstance(data, dict):
+                raise ValueError("Invalid diagnostic trace")
+            if path in ("latest", "all") and data.get("reason") not in (
+                "extra action",
+                "missing action",
+            ):
+                continue
+            count += 1
             replay_trace(page, start, trace, data, *replay_plan(data))
-        except (AssertionError, ValueError) as exc:
+        except (OSError, json.JSONDecodeError, AssertionError, ValueError) as exc:
             if path != "all":
                 raise
             print(f"Failed {trace.name} with {exc}", flush=True)
             failed.append(trace.name)
-        if path == "latest":
+        if path == "latest" and count:
             break
     if not count:
         raise SystemExit("No automatic control mismatches found")
@@ -736,7 +741,7 @@ def replay_trace(page, start, trace, data, plan, duration, expected):
         if state[prop]:
             observed.add(key)
     print(
-        f"Expected {sorted(expected)}, captured {data['observed']}, replayed {sorted(observed)}"
+        f"Expected {sorted(expected)}, captured {data.get('observed', [])}, replayed {sorted(observed)}"
     )
     assert observed == expected, {
         k: state[k] for k in ("chord", "pending", "retired", "upPhase", "focused")
@@ -747,8 +752,15 @@ def profile_turn(page, client, start):
     """Measure the same turn on the stair landing without script or DOM polling."""
     page.set_viewport_size({"width": 1366, "height": 850})
     read = start(800, 1220)
-    page.wait_for_timeout(850)
-    assert read()["oldZ"] == 1128
+    deadline = monotonic() + 5
+    state = {}
+    while monotonic() < deadline:
+        page.wait_for_timeout(70)
+        state = read()
+        if state.get("oldZ") == 1128 and state.get("focused") == 1:
+            break
+    assert state.get("oldZ") == 1128 and state.get("focused") == 1, state
+    before_ang = state["ang"]
     events = []
     complete = []
     client.on("Tracing.dataCollected", lambda chunk: events.extend(chunk["value"]))
@@ -768,6 +780,7 @@ def profile_turn(page, client, start):
     while not complete and monotonic() < deadline:
         page.wait_for_timeout(30)
     assert complete, "Chrome did not finish tracing"
+    assert read()["ang"] != before_ang, "Player did not turn during profile"
     frames = sorted({e["ts"] for e in events if e["name"] == "BeginMainThreadFrame"})
     intervals = sorted((b - a) / 1000 for a, b in pairwise(frames))
     assert intervals, "No main-thread frames in trace"
@@ -807,8 +820,15 @@ def verify_browser(
 
         def start(x=1856, y=1600, wounds=0):
             # Only seed the starting registers. Chrome runs the same page and font.
-            text = source.replace("initial-value:1856", f"initial-value:{x}").replace(
-                "initial-value:1600", f"initial-value:{y}"
+            text = re.sub(
+                r"(@property --(?:old|new)X\{[^}]+initial-value:)-?\d+",
+                rf"\g<1>{x}",
+                source,
+            )
+            text = re.sub(
+                r"(@property --(?:old|new)Y\{[^}]+initial-value:)-?\d+",
+                rf"\g<1>{y}",
+                text,
             )
             if wounds:
                 text = re.sub(

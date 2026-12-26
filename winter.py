@@ -7,7 +7,7 @@ from math import cos, sin, tau
 from pathlib import Path
 from random import Random
 
-os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+os.environ.setdefault("FREETYPE_PROPERTIES", "truetype:interpreter-version=35")
 import freetype as ft
 from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.timeTools import epoch_diff
@@ -459,7 +459,7 @@ def main():
         assert page.count(token) == 1
         page = page.replace(token, b64encode(source.read_bytes()).decode("ascii"))
     assert "{{" not in page
-    (root / "winter.html").write_text(page, encoding="utf-8")
+    (root / "winter.html").write_text(page, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

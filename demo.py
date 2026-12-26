@@ -5,7 +5,7 @@ import sys
 from functools import cache
 from pathlib import Path
 
-os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+os.environ.setdefault("FREETYPE_PROPERTIES", "truetype:interpreter-version=35")
 import freetype as ft
 from PIL import Image, ImageFilter
 

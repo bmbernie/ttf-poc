@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "doomgeneric.h"
 #include "doomkeys.h"
 #include "glyphs.h"
@@ -26,6 +27,7 @@ static unsigned char translate(unsigned key)
     case VK_CONTROL: return KEY_FIRE;
     case VK_SPACE: case 'E': return KEY_USE;
     case VK_SHIFT: return KEY_RSHIFT;
+    case VK_MENU: return KEY_RALT;
     case VK_BACK: return KEY_BACKSPACE;
     case VK_OEM_PLUS: return KEY_EQUALS;
     case VK_OEM_MINUS: return KEY_MINUS;
@@ -60,6 +62,12 @@ static LRESULT CALLBACK events(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
 {
     switch (msg) {
     case WM_KEYDOWN: case WM_KEYUP: post((unsigned)key, msg == WM_KEYDOWN); return 0;
+    case WM_SYSKEYDOWN: case WM_SYSKEYUP:
+        if (key == VK_F10 || key == VK_MENU) {
+            post((unsigned)key, msg == WM_SYSKEYDOWN);
+            return 0;
+        }
+        break;
     case WM_KILLFOCUS:
         for (int i = 0; i < 256; i++) if (held[i]) post(i, 0);
         return 0;

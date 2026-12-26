@@ -33,13 +33,6 @@ def main():
     # Place default at (-1, -1) so y(c, s) = (h - dc - ds) + (c+1)/2 * 2*dc + (s+1)/2 * 2*ds = h + c*dc + s*ds.
     glyph.coordinates[:] = [(x, h - dc - ds) for (x, h), dc, ds in zip(base, cos_deltas, sin_deltas)]
     fb = FontBuilder(font=font)
-    axes = [("COSI", -1, -1, 1, "Cosine"), ("SINE", -1, -1, 1, "Sine")]
-    fb.setupFvar(axes, [])
-    variations = [
-        TupleVariation({"COSI": (0, 1, 1)}, [(0, 2 * d) for d in cos_deltas] + [(0, 0)] * 4),
-        TupleVariation({"SINE": (0, 1, 1)}, [(0, 2 * d) for d in sin_deltas] + [(0, 0)] * 4),
-    ]
-    fb.setupGvar({".notdef": [], "sunset": variations})
     fb.setupNameTable(
         dict(
             familyName="Phase Coast Web",
@@ -50,6 +43,14 @@ def main():
         ),
         mac=False,
     )
+    axes = [("COSI", -1, -1, 1, "Cosine"), ("SINE", -1, -1, 1, "Sine")]
+    fb.setupFvar(axes, [])
+    font["name"].names = [r for r in font["name"].names if r.platformID == 3]
+    variations = [
+        TupleVariation({"COSI": (0, 1, 1)}, [(0, 2 * d) for d in cos_deltas] + [(0, 0)] * 4),
+        TupleVariation({"SINE": (0, 1, 1)}, [(0, 2 * d) for d in sin_deltas] + [(0, 0)] * 4),
+    ]
+    fb.setupGvar({".notdef": [], "sunset": variations})
     fb.setupPost(keepGlyphNames=False)
     m = font["maxp"]
     m.maxStorage = m.maxFunctionDefs = m.maxInstructionDefs = m.maxStackElements = m.maxSizeOfInstructions = 0
@@ -59,7 +60,7 @@ def main():
     fb.save(root / "PhaseCoastWeb.ttf")
 
     # Data URLs allow opening index.html directly from disk.
-    with (root / "assets/fonts.css").open("w", encoding="utf-8") as out:
+    with (root / "assets/fonts.css").open("w", encoding="utf-8", newline="\n") as out:
         for name in ["PhaseCoast", "PhaseCoastWeb"]:
             data = b64encode((root / (name + ".ttf")).read_bytes()).decode()
             print(f"@font-face{{font-family:{name};src:url(data:font/ttf;base64,{data}) format('truetype')}}", file=out)

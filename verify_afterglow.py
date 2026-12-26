@@ -6,7 +6,7 @@ import re
 from base64 import b64decode
 from math import cos, sin, tan, tau
 
-os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+os.environ.setdefault("FREETYPE_PROPERTIES", "truetype:interpreter-version=35")
 
 import freetype as ft
 from fontTools.ttLib import TTFont

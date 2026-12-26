@@ -138,6 +138,9 @@ class TestPhaseCoastRegressions(unittest.TestCase):
         self.assertIn("sunset", pc.getGlyphOrder())
         pcw = TTFont(ROOT / "PhaseCoastWeb.ttf")
         self.assertEqual(pcw["post"].formatType, 3.0)
+        name_ids = {r.nameID for r in pcw["name"].names if r.platformID == 3}
+        for axis in pcw["fvar"].axes:
+            self.assertIn(axis.axisNameID, name_ids, axis.axisTag)
 
     def test_fixed_points_and_waves_across_ft_versions(self):
         # Catch missing SVTCA[0] / SROUND resets between prep and glyf, plus LOOPCALL limits.
@@ -311,9 +314,20 @@ class TestAfterglowRegressions(unittest.TestCase):
                 )
 
     def test_verify_afterglow_across_ft_versions(self):
+        check = """
+import ctypes
+import verify_afterglow
+import freetype as ft
+lib = ft.raw._lib
+got = ctypes.c_uint(0)
+assert lib.FT_Property_Get(ft.get_handle(), b"truetype", b"interpreter-version", ctypes.byref(got)) == 0
+expected = (35,) if {ver} == 35 else ({ver}, 40)
+assert got.value in expected, f"expected v{{expected}}, got v{{got.value}}"
+verify_afterglow.main()
+"""
         for ver in (35, 38, 40):
             with self.subTest(ft_version=ver):
-                run_in_ft(ver, "import verify_afterglow; verify_afterglow.main()")
+                run_in_ft(ver, check.format(ver=ver))
 
 
 class TestDoomTypeRegressions(unittest.TestCase):
@@ -539,6 +553,176 @@ class TestDoomWebAndLiveRegressions(unittest.TestCase):
         src = (ROOT / "doom_web.py").read_text(encoding="utf-8")
         self.assertIn("fb.setupPost()", src)
         self.assertNotIn("setupPost(keepGlyphNames=False)", src)
+
+    def test_winter_html_embeds_ofl_license(self):
+        html = (ROOT / "winter.html").read_text(encoding="utf-8")
+        self.assertIn("SIL OPEN FONT LICENSE", html)
+        self.assertNotIn("{{LICENSE}}", html)
+
+    def test_font_program_build_accepts_unregistered_outlines(self):
+        from fontTools.ttLib.tables._g_l_y_f import Glyph
+        from font_state import FontProgram
+
+        prog = FontProgram()
+        font = prog.build(outlines={"extra": Glyph()})
+        self.assertIn("extra", font.getGlyphOrder())
+        buf = io.BytesIO()
+        font.save(buf)
+        rt = TTFont(io.BytesIO(buf.getvalue()))
+        self.assertEqual(rt["maxp"].numGlyphs, 2)
+
+    def test_doom_live_pickup_rounding_priority_and_cooldown(self):
+        from doom_level import Door
+        from doom_live import combat, controls
+        from doom_web import Art
+
+        class TwoPickupLevel:
+            width, height, step = 16, 16, 8
+            spawn = (64, 64, 0)
+            guards = [(96, 32, 0, 3004, 7)]
+            switches = [(112, 112)]
+            things = [(64, 64, 0, 2011, 2), (70, 64, 0, 2012, 2)]
+            panels = [Door(4, 0, 84, [((48, 32), (80, 32), "DOOR1")])]
+            wad = {}
+
+            def __init__(self):
+                self.grid = Image.new("I", (16, 16), 0)
+                self.grid.putpixel((8, 8), 1024)
+                self.grid.putpixel((8, 9), 1024)
+
+            def xy(self, p):
+                return p[0], p[1]
+
+            def cell(self, p):
+                return int(p[0] // self.step), int(p[1] // self.step)
+
+            def patrol(self, t):
+                return 32, 16, 112, 64
+
+        lvl = TwoPickupLevel()
+        pal = bytes(c for c in range(256) for _ in range(3))
+        art = Art({"PLAYPAL": pal})
+        stub = Image.new("I", (4, 4), 1)
+        for key in ("STIMA0", "MEDIA0", "POSSA1", "POSSB1", "POSSE1", "POSSL0"):
+            art.patches[key] = stub
+
+        regs = controls(lvl)
+        _, rules, taken_ids = combat(lvl, art, regs)
+        self.assertEqual(taken_ids, [0, 1])
+        # Pickups round hypot() and prevent two overlapping pickups from both triggering
+        self.assertIn("36 - round(hypot(", rules)
+        self.assertNotIn("36 - hypot(", rules)
+        self.assertIn("*(1 - var(--take0))", rules)
+        # Priority age uses max() rather than sum, and cooldown ticks down after firing drops
+        bus_html = "".join(regs.html)
+        self.assertIn("4 + max(", bus_html)
+        self.assertIn("min(1,round(var(--cool),1) + var(--firing))", bus_html)
+
+        # Offline doom.template.html prevents Enter form submit and isolates #hints from reset
+        tpl = (ROOT / "doom.template.html").read_text(encoding="utf-8")
+        self.assertIn('<button type="submit" disabled hidden', tpl)
+        self.assertIn('id="hints" form="none"', tpl)
+
+    def test_doom_level_nul_names_single_subsector_sight_and_validation(self):
+        import struct
+        from doom_level import Level, name
+
+        self.assertEqual(name(b"E1M1\x00\xff\xfe\x01"), "E1M1")
+
+        def make_wad(lumps):
+            body = bytearray()
+            directory = bytearray()
+            for lname, data in lumps:
+                off = 12 + len(body)
+                body.extend(data)
+                directory.extend(struct.pack("<II8s", off, len(data), lname))
+            header = struct.pack("<4sII", b"IWAD", len(lumps), 12 + len(body))
+            return bytes(header + body + directory)
+
+        verts = struct.pack("<8h", 0, 0, 128, 0, 128, 128, 0, 128)
+        # 4 one-sided CW linedefs forming a single convex 128x128 room at floor = -900
+        lines = b"".join(
+            struct.pack("<7H", a, b, 1, 0, 0, i, 65535)
+            for i, (a, b) in enumerate(((0, 3), (3, 2), (2, 1), (1, 0)))
+        )
+        sides = b"".join(
+            struct.pack("<hh8s8s8sH", 0, 0, b"-", b"-", b"WALL1", 0) for _ in range(4)
+        )
+        sectors = struct.pack("<hh8s8shhh", -900, -700, b"FLAT1", b"FLAT2", 160, 0, 0)
+        segs = b"".join(
+            struct.pack("<6H", a, b, 0, i, 0, 0)
+            for i, (a, b) in enumerate(((0, 3), (3, 2), (2, 1), (1, 0)))
+        )
+        ssectors = struct.pack("<HH", 4, 0)
+        things = struct.pack("<5h", 64, 64, 0, 1, 7) + struct.pack("<5h", 80, 64, 0, 3004, 7)
+        wad_bytes = make_wad(
+            [
+                (b"E1M2\x00\xff\xaa\x00", b""),
+                (b"THINGS", things),
+                (b"LINEDEFS", lines),
+                (b"SIDEDEFS", sides),
+                (b"VERTEXES", verts),
+                (b"SEGS", segs),
+                (b"SSECTORS", ssectors),
+                (b"NODES", b""),  # Single-subsector map!
+                (b"SECTORS", sectors),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mini.wad"
+            p.write_bytes(wad_bytes)
+            lvl = Level(p, level="e1m2")
+            self.assertEqual(len(lvl.floor), 1)
+            # Negative floor (-900 -> grid value 124) must preserve binary sentry bitmask 1
+            cx, cy = lvl.cell((64, 64))
+            self.assertEqual(lvl.grid.getpixel((cx, cy)), 124)
+            self.assertEqual(lvl.sight().getpixel((cx, cy)), 1)
+            # Out-of-bounds patrol must not raise
+            self.assertEqual(lvl.patrol((-999, -999)), lvl.xy((-999, -999)) * 2)
+
+            # Truncated WAD raises ValueError cleanly
+            bad = Path(tmp) / "bad.wad"
+            bad.write_bytes(b"IWAD\x01\x00\x00\x00\xff\x00\x00\x00")
+            with self.assertRaises(ValueError):
+                Level(bad)
+
+    def test_replay_plan_same_ms_idle_and_schema_validation(self):
+        from debug_live import replay_plan
+        from probe_dom import CONTROLS, fixture
+
+        # Same-ms idle sample must not drop the initiating press at t == idle
+        data = {
+            "version": 1,
+            "t": 1500,
+            "expected": ["w"],
+            "events": [
+                {"t": 400, "type": "down", "key": "w", "before": []},
+                {"t": 900, "type": "down", "key": "d", "before": ["w"]},
+                {"t": 950, "type": "up", "key": "d", "before": ["w", "d"]},
+            ],
+            "samples": [
+                {"t": 400, "physical": [], "observed": [], "state": {"chord": 0}},
+            ],
+        }
+        plan, _, expected = replay_plan(data)
+        self.assertEqual(plan[0], (0, "down", "w"))
+        self.assertEqual(expected, {"w"})
+
+        # String expected, missing keys, or non-list containers raise ValueError (not KeyError/TypeError)
+        for bad in (
+            {**data, "expected": "wd"},
+            {**data, "events": "not-a-list"},
+            {"version": 1},
+            {**data, "samples": [{"t": 100}]},
+        ):
+            with self.assertRaises(ValueError):
+                replay_plan(bad)
+
+        # probe_dom summary fixture listens on <details id=d> for toggle/open
+        html = fixture(CONTROLS["summary"])
+        self.assertIn("d.toggle", html)
+        self.assertIn("d.beforetoggle", html)
+        self.assertIn("#d:open", html)
 
 
 if __name__ == "__main__":

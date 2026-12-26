@@ -21,13 +21,29 @@ LOCAL = ROOT / "DoomType-Local.ttf"
 CACHE = ROOT / ".venv/doom"
 
 
+def _is_x64_cl(compiler, env):
+    try:
+        probe = subprocess.run(
+            [compiler],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except OSError:
+        return False
+    return "for x64" in (probe.stdout + probe.stderr).lower()
+
+
 def toolchain():
-    if shutil.which("cl"):
+    ambient = shutil.which("cl")
+    if ambient and _is_x64_cl(ambient, os.environ):
         return os.environ.copy()
-    where = (
-        Path(os.environ["ProgramFiles(x86)"])
-        / "Microsoft Visual Studio/Installer/vswhere.exe"
-    )
+    pf86 = os.environ.get("ProgramFiles(x86)")
+    if not pf86:
+        sys.exit("Install Visual Studio Build Tools with Desktop development with C++.")
+    where = Path(pf86) / "Microsoft Visual Studio/Installer/vswhere.exe"
     if not where.is_file():
         sys.exit("Install Visual Studio Build Tools with Desktop development with C++.")
     vs = subprocess.check_output(
@@ -46,11 +62,15 @@ def toolchain():
     if not vs:
         sys.exit("Visual Studio's x64 C compiler is required for the first run.")
     setup = Path(vs) / "VC/Auxiliary/Build/vcvars64.bat"
+    path_env = os.environ.get("PATH", "")
     settings = subprocess.check_output(
         f'call "{setup}" >nul && set',
         shell=True,
         text=True,
-        env=dict(os.environ, PATH=str(where.parent) + os.pathsep + os.environ["PATH"]),
+        env=dict(
+            os.environ,
+            PATH=str(where.parent) + (os.pathsep + path_env if path_env else ""),
+        ),
     )
     return dict(
         line.split("=", 1)
@@ -79,7 +99,10 @@ def read_font(path):
     font = TTFont(io.BytesIO(data), recalcTimestamp=False)
     name = None
     if "IWAD" in font and "INAM" in font:
-        name = font.getTableData("INAM").decode()
+        try:
+            name = font.getTableData("INAM").decode("utf-8")
+        except UnicodeDecodeError:
+            sys.exit("Invalid bundled IWAD name.")
         if Path(name).name != name or not name.lower().endswith(".wad"):
             sys.exit("Invalid bundled IWAD name.")
         del font["IWAD"], font["INAM"]
@@ -93,8 +116,17 @@ def read_font(path):
     return font, digest, name
 
 
+def _ft_layout():
+    return (
+        ft.FT_FaceRec.glyph.offset,
+        ft.FT_GlyphSlotRec.outline.offset,
+        ft.FT_Outline.points.offset,
+    )
+
+
 def compile_player(font, digest):
-    directory = CACHE / digest[:16]
+    layout = "_".join(map(str, _ft_layout()))
+    directory = CACHE / f"{digest[:16]}-{layout}"
     player = directory / "DoomType.exe"
     if player.is_file():
         return player
@@ -109,6 +141,7 @@ def compile_player(font, digest):
 
 def compile_sources(player, sources):
     """Compile an extracted source tree, also used by the browser font builder."""
+    slot_off, outline_off, points_off = _ft_layout()
     flags = [
         "/nologo",
         "/O2",
@@ -117,33 +150,38 @@ def compile_sources(player, sources):
         "/D_CRT_SECURE_NO_WARNINGS",
         "/DDOOMGENERIC_RESX=320",
         "/DDOOMGENERIC_RESY=200",
-        f"/DSLOT_OFFSET={ft.FT_FaceRec.glyph.offset}",
-        f"/DOUTLINE_OFFSET={ft.FT_GlyphSlotRec.outline.offset}",
-        f"/DPOINTS_OFFSET={ft.FT_Outline.points.offset}",
+        f"/DSLOT_OFFSET={slot_off}",
+        f"/DOUTLINE_OFFSET={outline_off}",
+        f"/DPOINTS_OFFSET={points_off}",
     ]
     env = toolchain()
     compiler = shutil.which("cl", path=env.get("PATH", env.get("Path")))
     if not compiler:
         sys.exit("Could not locate the Visual Studio compiler cl.exe.")
-    result = subprocess.run(
-        [
-            compiler,
-            *flags,
-            *sources,
-            f"/Fe:{player.name}",
-            "/link",
-            "user32.lib",
-            "gdi32.lib",
-            "advapi32.lib",
-        ],
-        check=False,
-        cwd=player.parent,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    if result.returncode:
-        sys.exit(result.stdout.decode(errors="replace"))
+    staged = player.with_name(f"{player.stem}-{os.getpid()}.tmp.exe")
+    try:
+        result = subprocess.run(
+            [
+                compiler,
+                *flags,
+                *sources,
+                f"/Fe:{staged.name}",
+                "/link",
+                "user32.lib",
+                "gdi32.lib",
+                "advapi32.lib",
+            ],
+            check=False,
+            cwd=player.parent,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        if result.returncode:
+            sys.exit(result.stdout.decode(errors="replace"))
+        staged.replace(player)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def wad(path, kinds):
@@ -217,24 +255,32 @@ def main():
             parser.error("use --warp EPISODE MAP or --warp MAP")
         options.extend(["-warp", *map(str, warp)])
     player = compile_player(font, digest)
+    dll = Path(ft.raw._lib._name)
+    dll_path = str(dll.resolve()) if dll.exists() else ft.raw._lib._name
     command = [
         player,
         path,
-        ft.raw._lib._name,
+        dll_path,
         "verify" if verify else "play",
         *options,
     ]
     env = dict(os.environ, FREETYPE_PROPERTIES="truetype:interpreter-version=35")
     if verify:
         with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run(command, cwd=tmp, env=env, check=False, timeout=60)
+            try:
+                result = subprocess.run(
+                    command, cwd=tmp, env=env, check=False, timeout=60
+                )
+            except subprocess.TimeoutExpired:
+                sys.exit("DoomType verification timed out.")
             if result.returncode:
                 sys.exit("DoomType verification failed.")
             frames = [
                 (Path(tmp) / name).read_bytes()
                 for name in ("start.bgra", "action.bgra")
             ]
-            assert frames[0] != frames[1] and all(len(set(b)) > 20 for b in frames)
+            if frames[0] == frames[1] or not all(len(set(b)) > 20 for b in frames):
+                sys.exit("DoomType verification produced unexpected frames.")
             if args.snapshot:
                 Image.frombytes("RGB", (320, 200), frames[0], "raw", "BGRX").save(
                     args.snapshot

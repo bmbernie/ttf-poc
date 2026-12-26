@@ -4,8 +4,6 @@ import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from playwright.sync_api import sync_playwright
-
 from font_state import Registers, event_phase
 
 CONTROLS = {
@@ -14,8 +12,8 @@ CONTROLS = {
     "editable": "<div id=k contenteditable=plaintext-only></div>",
     "editable-button": "<button id=k contenteditable=plaintext-only></button>",
     "button": "<button id=k>Test</button>",
-    "summary": "<details><summary id=k>Test</summary>Open</details>",
-    "editable-summary": "<details><summary id=k contenteditable>Test</summary>Open</details>",
+    "summary": "<details id=d><summary id=k>Test</summary>Open</details>",
+    "editable-summary": "<details id=d><summary id=k contenteditable>Test</summary>Open</details>",
     "accesskey": "<input id=k accesskey=w>",
     "select": "<select id=k><option>Empty<option>Walk<option>Door</select>",
     "list": "<select id=k multiple><option>Walk<option>Door</select>",
@@ -85,9 +83,16 @@ STATES = [
 
 def fixture(control):
     regs = Registers()
+    has_details = "id=d" in control
     for event in EVENTS:
-        regs.add(event, content=event_phase("cycle" + event, "k." + event, range(4)))
-    styles = "".join(f"main:has(#k:{s}){{--css-{s}:1}}" for s in STATES)
+        target = f"k.{event};d.{event}" if has_details and event in ("beforetoggle", "toggle") else f"k.{event}"
+        regs.add(event, content=event_phase("cycle" + event, target, range(4)))
+    styles = "".join(
+        f"main:has(#k:{s},#d:{s}){{--css-{s}:1}}"
+        if has_details and s == "open"
+        else f"main:has(#k:{s}){{--css-{s}:1}}"
+        for s in STATES
+    )
     return f"""<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
 <style>{regs.style()}{styles}</style>
@@ -111,41 +116,48 @@ def trace(page, client, path, sequence):
         props = client.send("CSS.getComputedStyleForNode", {"nodeId": main})[
             "computedStyle"
         ]
-        return {
-            v["name"][2:]: round(float(v["value"]))
-            for v in props
-            if v["name"].startswith("--")
-        }
+        values = {}
+        for v in props:
+            if v["name"].startswith("--"):
+                try:
+                    values[v["name"][2:]] = round(float(v["value"]))
+                except ValueError:
+                    pass
+        return values
 
     previous = read()
     changes = []
     held = set()
-    for token in sequence:
-        if token == "blur":
-            client.send("DOM.focus", {"nodeId": node("#end")})
-        elif token == "click":
-            page.locator("#k").click(timeout=1500)
-        elif token.startswith("-"):
-            page.keyboard.up(token[1:])
-            held.discard(token[1:])
-        else:
-            page.keyboard.down(token)
-            held.add(token)
-        current = read()
-        events = [e for e in EVENTS if previous.get(e) != current.get(e)]
-        states = [
-            ("+" if "css-" + s in current else "-") + ":" + s
-            for s in STATES
-            if ("css-" + s in current) != ("css-" + s in previous)
-        ]
-        changes.append(events + states)
-        previous = current
-    for key in sorted(held):
-        page.keyboard.up(key)
+    try:
+        for token in sequence:
+            if token == "blur":
+                client.send("DOM.focus", {"nodeId": node("#end")})
+            elif token == "click":
+                page.locator("#k").click(timeout=1500)
+            elif token.startswith("-") and len(token) > 1:
+                page.keyboard.up(token[1:])
+                held.discard(token[1:])
+            else:
+                page.keyboard.down(token)
+                held.add(token)
+            current = read()
+            events = [e for e in EVENTS if previous.get(e) != current.get(e)]
+            states = [
+                ("+" if "css-" + s in current else "-") + ":" + s
+                for s in STATES
+                if ("css-" + s in current) != ("css-" + s in previous)
+            ]
+            changes.append(events + states)
+            previous = current
+    finally:
+        for key in sorted(held):
+            page.keyboard.up(key)
     return changes
 
 
 def main():
+    from playwright.sync_api import sync_playwright
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", choices=CONTROLS, action="append")
     parser.add_argument(
@@ -155,35 +167,37 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(offline=True, java_script_enabled=False)
-        client = page.context.new_cdp_session(page)
-        client.send("DOM.enable")
-        client.send("CSS.enable")
-        print("Offline Chrome", browser.version, flush=True)
-        for control in args.control or CONTROLS:
-            path = Path(tmp) / f"{control}.html"
-            path.write_text(fixture(CONTROLS[control]), encoding="utf8")
-            if args.trace:
-                sequence = args.trace.split()
-                print(control)
-                for token, changes in zip(
-                    sequence, trace(page, client, path, sequence)
-                ):
-                    print(f"  {token:10}", *changes)
-            else:
-                # At the final D-down only the first sequence is a repeat.
-                a = trace(page, client, path, ["w", "d", "-w", "d"])
-                b = trace(page, client, path, ["w", "d", "-d", "d"])
-                up, repeat = (sorted(set(a[i]) ^ set(b[i])) for i in (2, 3))
-                print(
-                    control,
-                    "release differences",
-                    up,
-                    "repeat differences",
-                    repeat,
-                    flush=True,
-                )
-        browser.close()
+        try:
+            page = browser.new_page(offline=True, java_script_enabled=False)
+            client = page.context.new_cdp_session(page)
+            client.send("DOM.enable")
+            client.send("CSS.enable")
+            print("Offline Chrome", browser.version, flush=True)
+            for control in args.control or CONTROLS:
+                path = Path(tmp) / f"{control}.html"
+                path.write_text(fixture(CONTROLS[control]), encoding="utf8")
+                if args.trace:
+                    sequence = args.trace.split()
+                    print(control)
+                    for token, changes in zip(
+                        sequence, trace(page, client, path, sequence)
+                    ):
+                        print(f"  {token:10}", *changes)
+                else:
+                    # At the final D-down only the first sequence is a repeat.
+                    a = trace(page, client, path, ["w", "d", "-w", "d"])
+                    b = trace(page, client, path, ["w", "d", "-d", "d"])
+                    up, repeat = (sorted(set(a[i]) ^ set(b[i])) for i in (2, 3))
+                    print(
+                        control,
+                        "release differences",
+                        up,
+                        "repeat differences",
+                        repeat,
+                        flush=True,
+                    )
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":

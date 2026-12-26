@@ -2,11 +2,13 @@
 // Win64 FreeType uses 32-bit FT_Pos and FT_Fixed. The build takes offsets
 // into the public FT_FaceRec / FT_GlyphSlotRec structs from freetype-py.
 #include <windows.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "glyphs.h"
 
 static int (*init)(void **);
+static int (*set_prop)(void *, const char *, const char *, const void *);
 static int (*open_face)(void *, const char *, int, void **);
 static int (*set_size)(void *, unsigned, unsigned);
 static int (*blend)(void *, unsigned, int *);
@@ -33,6 +35,7 @@ void font_open(const char *font, const char *path, int verify)
     check(!dll, "cannot load FreeType");
 #define BIND(var, name) var = (void *)GetProcAddress(dll, #name); check(!var, #name)
     BIND(init, FT_Init_FreeType);
+    BIND(set_prop, FT_Property_Set);
     BIND(open_face, FT_New_Face);
     BIND(set_size, FT_Set_Pixel_Sizes);
     BIND(blend, FT_Set_Var_Blend_Coordinates);
@@ -42,6 +45,8 @@ void font_open(const char *font, const char *path, int verify)
     BIND(done, FT_Done_FreeType);
 #undef BIND
     check(init(&library), "FT_Init_FreeType");
+    unsigned version = 35;
+    check(set_prop(library, "truetype", "interpreter-version", &version), "FT_Property_Set");
     check(open_face(library, font, 0, &face), "FT_New_Face");
     check(set_size(face, 64, 64), "FT_Set_Pixel_Sizes");
     checking = verify;
@@ -58,8 +63,9 @@ unsigned font_wad_size(void)
 size_t font_wad_read(unsigned offset, void *buffer, size_t length)
 {
     if (!length) return 0;
+    check(offset > (unsigned)INT_MAX || length > UINT_MAX, "IWAD range error");
     unsigned bytes = (unsigned)length;
-    check(sfnt(face, IWAD_TAG, offset, buffer, &bytes), "IWAD read failed");
+    check(sfnt(face, IWAD_TAG, (int)offset, buffer, &bytes), "IWAD read failed");
     return bytes;
 }
 
@@ -102,10 +108,15 @@ int font_roll(int *index, const unsigned char *reference)
 // A NULL timer requests an immediate transition (zero-duration state).
 int font_tick(int state, int *timer, int reference)
 {
-    int args[9] = {state, timer ? (*timer ? *timer : -1) : 0};
+    int tics = timer ? *timer : 0;
+    if (timer && (tics < -1 || tics > 16384)) {
+        *timer = tics - 1;
+        return -1;
+    }
+    int args[9] = {state, timer ? (tics ? tics : -1) : 0};
     Point p = run('T', args, 1)[0];
     if (checking) {
-        int left = timer ? (*timer == -1 ? -1 : *timer - 1) : 0;
+        int left = timer ? (tics == -1 ? -1 : tics - 1) : 0;
         check(p.y != left || p.x != (left ? -1 : reference), "thinker mismatch");
     }
     if (timer) *timer = p.y;

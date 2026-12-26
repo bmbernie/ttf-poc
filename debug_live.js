@@ -14,7 +14,10 @@
   const status = bar.querySelector("#status");
   const actions = [..."wasdfqe"];
   const controls = [...actions, "Space", "PageUp", "PageDown", "Mouse"];
-  const opposite = {w:"s", s:"w", a:"d", d:"a", q:"e", e:"q"};
+  const opposite = {
+    w:"s", s:"w", a:"d", d:"a", q:"e", e:"q",
+    PageUp:"PageDown", PageDown:"PageUp"
+  };
   const fields = ("clock oldX oldY oldZ eyeZ newX newY cell ok blocked tooHigh ang cmd rawCmd prior chord held release releases " +
     "upPhase ups edge retired arrivals inset lastKey repeat cadence candidate pending lastDrop " +
     "reassert confirm remove waiting upHeld downHeld space mouse focused map playing " +
@@ -22,7 +25,10 @@
   for (const key of actions) fields.push("order" + key, "press" + key);
   const held = new Set();
   const intended = new Set();
+  const downKeys = new Map();
   const events = [], samples = [];
+  const expectedControls = () =>
+    [...intended].filter(k => !(k === "Space" && intended.has("Mouse")));
   const now = () => Math.round(performance.now());
   const label = keys => keys.map(k => k.length === 1 ? k.toUpperCase() : k).join(" ") || "—";
   const trim = (items, t) => {
@@ -35,7 +41,10 @@
   function send(kind, data) {
     window.hangarDiagnostic(kind, JSON.stringify(data)).then(ok => {
       if (!ok) error = true;
-      else if (kind === "trace") saved++;
+      else {
+        error = false;
+        if (kind === "trace") saved++;
+      }
     }).catch(() => { error = true; });
   }
   function save(reason) {
@@ -43,7 +52,7 @@
     trim(events, t);
     trim(samples, t);
     send("trace", {version:1, reason, t, events:events.slice(), samples:samples.slice(),
-      physical:[...held], expected:[...intended], observed:samples.at(-1)?.observed || []});
+      physical:[...held], expected:expectedControls(), observed:samples.at(-1)?.observed || []});
   }
   function reset() {
     if (!active) return;
@@ -52,6 +61,7 @@
     status.textContent = "Paused";
     held.clear();
     intended.clear();
+    downKeys.clear();
     issue = "";
     captured = false;
     send("status", {t:now(), mode:"Paused", saved, physical:[], observed:[]});
@@ -70,7 +80,9 @@
       held.delete(key);
       intended.delete(key);
     } else if (key === "x" || key === "m") {
-      intended.clear();
+      for (const k of actions) intended.delete(k);
+      intended.delete("PageUp");
+      intended.delete("PageDown");
     } else if (controls.includes(key)) {
       held.add(key);
       intended.delete(opposite[key]);
@@ -81,9 +93,20 @@
     field.addEventListener(type, e => {
       if (!e.isTrusted || !document.hasFocus()) return;
       active = true;
-      const key = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (controls.includes(key) || ["r", "x", "m"].includes(key))
-        input(type === "keydown" ? "down" : "up", key, e.repeat);
+      let key = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (type === "keydown") {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!controls.includes(key) && !["r", "x", "m"].includes(key)) return;
+        if (e.code) downKeys.set(e.code, key);
+        input("down", key, e.repeat);
+      } else {
+        if (e.code && downKeys.has(e.code)) {
+          key = downKeys.get(e.code);
+          downKeys.delete(e.code);
+        }
+        if (controls.includes(key) || ["r", "x", "m"].includes(key))
+          input("up", key, e.repeat);
+      }
     });
   }
   field.addEventListener("mousedown", e => {
@@ -109,12 +132,12 @@
     const observed = actions.filter(k => state["press" + k]);
     for (const [k, prop] of [["Space","space"], ["PageUp","upHeld"], ["PageDown","downHeld"], ["Mouse","mouse"]])
       if (state[prop]) observed.push(k);
-    const physical = [...held], expected = [...intended];
+    const physical = [...held], expected = expectedControls();
     const previous = samples.at(-1)?.state;
     if (state.focused) samples.push({t, frameMs, physical, expected, observed, state});
     trim(samples,t);
     const enabled = active && state.focused && state.playing && !state.map;
-    const extra = observed.filter(k => !intended.has(k));
+    const extra = observed.filter(k => !expected.includes(k));
     const missing = expected.filter(k => !observed.includes(k));
     const mismatch = enabled && (extra.length || missing.length)
       ? JSON.stringify([extra,missing]) : "";

@@ -9,6 +9,7 @@
 *{box-sizing:border-box}
 @property --beat{syntax:"<number>";inherits:true;initial-value:0}
 @property --mouse{syntax:"<number>";inherits:false;initial-value:0}
+@property --yaw{syntax:"<angle>";inherits:true;initial-value:0deg}
 @keyframes beats{to{--beat:35}}
 body{animation:beats 1s steps(35,end) infinite;margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 20%,#28211e,#0e0d0e 74%);color:#d6c8b5;overflow:hidden;font:clamp(11px,1.25vw,14px) Consolas,monospace}
 {{REGS}}
@@ -47,7 +48,7 @@ main{
 --enable:calc((1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),var(--latest)));
 --firing:calc(var(--playing)*(1 - var(--map))*max(var(--mouse),var(--pressf))*clamp(0,50 - round(var(--used),1),1));
 --shoot:calc(var(--pulse)*var(--firing)*max(0,1 - round(var(--cool),1)));
---flash:calc(var(--firing)*clamp(0,5 - round(var(--cool),1),1));
+--flash:calc(var(--playing)*(1 - var(--map))*min(1,var(--firing) + round(var(--cool),1))*clamp(0,5 - round(var(--cool),1),1));
 --mask:round(var(--ok)*var(--seen) + (1 - var(--ok))*var(--prevSeen),1);
 --forward:max(var(--pressw),round(var(--upHeld),1));
 --backward:max(var(--presss),round(var(--downHeld),1));

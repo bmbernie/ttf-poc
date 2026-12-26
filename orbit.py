@@ -9,7 +9,7 @@ from base64 import b64encode
 from math import cos, sin, tau
 from pathlib import Path
 
-os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
+os.environ.setdefault("FREETYPE_PROPERTIES", "truetype:interpreter-version=35")
 import freetype as ft
 from PIL import Image
 
@@ -129,7 +129,7 @@ def benchmark():
         ]:
             path = Path(tmp) / f"orbit{rings}_{chunks}.ttf"
             build(path, rings, chunks)
-            face = ft.Face(str(path))
+            face = ft.Face.from_bytes(path.read_bytes())
             results = []
             for raster_only in [True, False]:
                 samples = []
@@ -208,7 +208,7 @@ def export(face):
     page = page.replace("{{STRIPS}}", "\n".join(strips))
     page = page.replace("{{FONT}}", b64encode(FONT.read_bytes()).decode())
     page = page.replace("{{KNOT}}", b64encode(gif.read_bytes()).decode())
-    (ROOT / "orbit.html").write_text(page, encoding="utf-8")
+    (ROOT / "orbit.html").write_text(page, encoding="utf-8", newline="\n")
 
 
 def main():
@@ -225,22 +225,30 @@ def main():
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--export", action="store_true")
     args = parser.parse_args()
-    face = ft.Face(str(FONT))
+    face = None
+
+    def default_face():
+        nonlocal face
+        if face is None:
+            face = ft.Face(str(FONT))
+        return face
+
     if args.verify:
-        verify(face)
+        verify(default_face())
     if args.benchmark:
         benchmark()
     if args.export:
-        export(face)
+        export(default_face())
     if not (args.verify or args.benchmark or args.export):
         if args.dots == 1728:
-            play(face, args.fps, 1)
+            play(default_face(), args.fps, 1)
         else:
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "preview.ttf"
                 chunks = max(1, args.dots // 1728)
                 build(path, args.dots // 12, chunks)
-                play(ft.Face(str(path)), args.fps, chunks)
+                preview = ft.Face.from_bytes(path.read_bytes())
+            play(preview, args.fps, chunks)
 
 
 if __name__ == "__main__":
