@@ -25,10 +25,11 @@ def machine(level, art, codes):
     # CSS cannot read key-up events from the field. Encode a rolling three-key history
     # plus the length modulo three so repeated letters also change its width.
     # Each digit uses three bits. Missing older letters are ignored by CSS.
-    keys = "xwasdfqe"
+    keys = "xwasdfqer"
     prev_glyphs = []
     older_glyphs = []
     for i, k in enumerate(keys):
+        i %= 8
         for phase in range(3):
             widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + i + 7 * 8 + 7 * 64)
         if i < 7:
@@ -44,6 +45,11 @@ def machine(level, art, codes):
     for i in range(32, 127):
         cmap.setdefault(i, "k0x")
 
+    # A use command at the end of the field has a reserved width. When
+    # another key follows, it behaves like a neutral key in the history.
+    cmap[32] = "k0r"
+    for n in range(3):
+        widths[f"use{n}"] = EM - 1537 - n
     features = [
         *(f"@k{p} = [" + " ".join(f"k{p}{k}" for k in keys) + "];" for p in range(3)),
         "@prev = [" + " ".join(prev_glyphs) + "];",
@@ -51,12 +57,21 @@ def machine(level, art, codes):
     ]
     features.append("""
         @allkeys = [@k0 @k1 @k2];
+        @use = [use0 use1 use2];
+        @action = [k0r k1r k2r];
         feature calt {
             lookup sequence {
                 sub @k0 @k0' by @k1;
                 sub @k1 @k0' by @k2;
             } sequence;
+            lookup action {
+                ignore sub @action' @allkeys;
+                sub @action' by @use;
+            } action;
             lookup history {
+                sub @allkeys' @allkeys @allkeys @use by blank;
+                sub @allkeys' @allkeys @use by blank;
+                sub @allkeys' @use by blank;
                 sub @allkeys' @allkeys @allkeys @allkeys by blank;
                 sub @allkeys' @allkeys @allkeys by [@older @older @older];
                 sub @allkeys' @allkeys by [@prev @prev @prev];
@@ -224,6 +239,24 @@ main{{timeline-scope:{timelines};animation:{animations};animation-timeline:{time
         )
 
 
+# The later set wins when a quick tap begins and ends in one animation
+# sample. Blur clears the hold even if the page misses a key release.
+KEY_SENSOR = (
+    '<svg width="1600" height="1" aria-hidden="true">'
+    '<set attributeName="width" to="1599" begin="keys.keypress"/>'
+    '<set attributeName="width" to="1600" begin="keys.keyup;keys.blur"/>'
+    "</svg>"
+)
+
+
+# Capture a release even when the next repeat arrives before another frame.
+RELEASE_SENSOR = (
+    '<svg width="1600" height="1" aria-hidden="true">'
+    '<animate attributeName="width" from="1" to="1600" begin="keys.keyup;keys.blur" dur="1s"/>'
+    "</svg>"
+)
+
+
 def keyboard(regs):
     regs.add(
         "cmd",
@@ -231,38 +264,27 @@ def keyboard(regs):
         content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
     )
     regs.add("prior", "var(--packet)")
-    # Only one key typically auto-repeats. Remember the chord separately
-    # from its short action timers, including across the first repeat delay.
-    regs.add(
-        "gap",
-        "min(42,(var(--gp) + var(--pulse))*(1 - var(--fresh)))",
-        initial=42,
-    )
-    regs.add(
-        "repeating",
-        "var(--enable)*max(var(--repeat),(1 - var(--fresh))*var(--rp))",
-    )
+    # The font identifies typed letters. SMIL observes the interval from
+    # keypress to keyup without a script or waiting for keyboard auto-repeat.
+    regs.add("held", content=KEY_SENSOR)
+    regs.add("release", content=RELEASE_SENSOR)
+    regs.add("lastRelease", "var(--release)")
     members = []
     rules = [
         """
---gp:round(var(--gap),1);
---rp:round(var(--repeating),1);
---ch:round(var(--chord),1);
 --fresh:min(1,var(--arrivals));
---same:max(0,1 - abs(var(--digit0) - mod(var(--pr) - 1,8)));
---recent:clamp(0,6 - var(--gp),1);
---repeat:calc(var(--fresh)*var(--same)*max(var(--recent),(1 - var(--rp))*clamp(0,41 - var(--gp),1)));
---carry:max(1 - var(--fresh),var(--recent),var(--repeat));"""
+--down:clamp(0,round(var(--held),1),1);
+--carry:calc(var(--down)*(1 - clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1)));"""
     ]
     for i, key in enumerate("wasdfqe", 1):
         matches = [f"max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)]
         bit = 1 << (i - 1)
-        opposite = dict(w="s", s="w", a="d", d="a", q="e", e="q").get(key)
+        opposite = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}.get(key)
         keep = f"(1 - var(--new{opposite}))" if opposite else "1"
         rules.append(f"""
 --new{key}:max({",".join(matches)});
---member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,var(--ch)/{bit},1),2));
---life{key}:calc(var(--enable)*var(--member{key})*max(round(var(--ttl{key}),1),3*var(--fresh)));
+--member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,round(var(--chord),1)/{bit},1),2));
+--life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--down)*var(--member{key})));
 --press{key}:min(1,var(--life{key}));""")
         members.append(f"{bit}*var(--member{key})")
         regs.add(f"ttl{key}", f"max(0,var(--life{key}) - var(--pulse))")
@@ -306,6 +328,63 @@ def counter(regs, key, event):
     )
 
 
+def doors(level, regs):
+    """Door heights drive panel translation, movement and line of fire."""
+    rules = []
+    blocked = []
+    prompts = []
+    for door in level.panels:
+        i = door.sector
+        l, t, r, b = door.bounds
+        # Test the same proposed position as the font's floor lookup.
+        rules.append(f"""
+--near{i}:clamp(0,98 - hypot(max(0,{l} - var(--px),var(--px) - {r}),max(0,{t} - var(--py),var(--py) - {b})),1);
+--inside{i}:clamp(0,min(var(--newX) - {l - 14},{r + 14} - var(--newX),var(--newY) - {t - 14},{b + 14} - var(--newY)),1);
+--open{i}:clamp(0,round(var(--lift{i}),1) - 55,1);
+--request{i}:calc(var(--near{i})*var(--use)*var(--fresh)*var(--playing));
+--target{i}:max(var(--request{i}),min(1,round(var(--wait{i}),1)));
+""")
+        regs.add(
+            f"wait{i}",
+            f"max(140*var(--request{i}),round(var(--wait{i}),1) - var(--pulse)*(1 - var(--near{i})),0)",
+        )
+        regs.add(
+            f"lift{i}",
+            f"clamp(0,round(var(--lift{i}),1) + 4*var(--pulse)*(2*var(--target{i}) - 1),{door.travel})",
+        )
+        blocked.append(f"var(--inside{i})*(1 - var(--open{i}))")
+        prompts.append(f"var(--near{i})*(1 - var(--target{i}))")
+    rules.append(f"""
+--blocked:max({",".join(blocked)});
+--prompt:calc(var(--playing)*(1 - var(--map))*max({",".join(prompts)}));
+""")
+    return "".join(rules)
+
+
+def door_sight(level, t, n):
+    """Clip a player-to-monster segment against closed door center lines."""
+    factors = ["1"]
+    x, y = level.xy(t)
+    for door in level.panels:
+        l, top, r, b = door.bounds
+        if math.hypot(x - (l + r) / 2, y - (top + b) / 2) > 850:
+            continue
+        if r - l < b - top:
+            axis, other, center, lo, hi = "x", "y", (l + r) // 2, top, b
+        else:
+            axis, other, center, lo, hi = "y", "x", (top + b) // 2, l, r
+
+        # Cross products at the ends have opposite signs for an intersection.
+        def cross(edge, center=center, axis=axis, other=other):
+            return f"(({center} - var(--p{axis}))*var(--d{other}{n}) - ({edge} - var(--p{other}))*var(--d{axis}{n}))"
+
+        side = f"(({center} - var(--p{axis}))*({center} - var(--m{axis}{n})))"
+        factors.append(
+            f"max(var(--open{door.sector}),clamp(0,max({side},{cross(lo)}*{cross(hi)}),1))"
+        )
+    return "*".join(factors)
+
+
 def combat(level, art, regs):
     sprites = []
     rules = []
@@ -313,7 +392,13 @@ def combat(level, art, regs):
     kills = []
     targets = []
 
-    def sprite(t, key, opacity="1"):
+    sx, sy = level.xy(level.spawn)
+    regs.add(
+        "started",
+        f"max(round(var(--started),1),var(--firing),var(--enable),min(1,hypot(var(--px) - {sx},var(--py) - {sy})))",
+    )
+
+    def sprite(t, key, opacity="1", actor=None):
         z = level.grid.getpixel(level.cell(t))
         if not z:
             return
@@ -321,9 +406,11 @@ def combat(level, art, regs):
             art.add(key, art.patch(key))
         w, h = art.patch(key).size
         x, y = level.xy(t)
+        if actor is not None:
+            x, y = f"var(--mx{actor})", f"var(--my{actor})"
         op = "" if opacity == "1" else f"opacity:{opacity};"
         sprites.append(
-            f'<b style="width:{w}px;height:{h}px;{op}transform:translate3d({x}px,{1024 - z - h}px,{y}px) rotateY(calc(-1*var(--yaw))) translateX({_num(-w / 2)}px)">@{key}@</b>'
+            f'<b style="width:{w}px;height:{h}px;{op}transform:translate3d(calc({x}*1px),{1024 - z - h}px,calc({y}*1px)) rotateY(calc(-1*var(--yaw))) translateX({_num(-w / 2)}px)">@{key}@</b>'
         )
 
     for t in level.things:
@@ -360,30 +447,55 @@ def combat(level, art, regs):
         x, y = level.xy(t)
         kind = {3001: "TROO", 3004: "POSS", 9: "SPOS"}[t[3]]
         hits = 3 if kind == "TROO" else 2
+        left, top, right, bottom = level.patrol(t)
+        for axis, lo, hi, start in (("x", left, right, x), ("y", top, bottom, y)):
+            regs.add(
+                f"m{axis}{n}",
+                f"clamp({lo},round(var(--m{axis}{n}),1) - 2*var(--chase{n})*sign(var(--d{axis}{n})),{hi})",
+                scale=4,
+                initial=start,
+            )
+        regs.add(
+            f"alert{n}",
+            f"var(--sight{n})*mod(round(var(--alert{n}),1) + var(--pulse),105)",
+        )
+        strike = 85 - (n % 4) * 6
         rules.append(f"""
 --alive{n}:clamp(0,{hits} - round(var(--hits{n}),1),1);
---sight{n}:calc(mod(round(down,var(--mask)/{1 << n},1),2)*var(--alive{n}));
---dx{n}:calc({x} - var(--px));
---dy{n}:calc({y} - var(--py));
+--sight{n}:calc(max(round(var(--started),1),var(--firing))*mod(round(down,var(--mask)/{1 << n},1),2)*var(--alive{n})*{door_sight(level, t, n)});
+--dx{n}:calc(round(var(--mx{n}),1) - var(--px));
+--dy{n}:calc(round(var(--my{n}),1) - var(--py));
 --depth{n}:calc(var(--dx{n})*var(--sy) - var(--dy{n})*var(--cy));
 --across{n}:calc(var(--dx{n})*var(--cy) + var(--dy{n})*var(--sy));
 --aim{n}:calc(var(--sight{n})*clamp(0,var(--depth{n}),1)*clamp(0,24 - abs(var(--across{n})),1));
 --range{n}:round(var(--depth{n}) + (1 - var(--aim{n}))*4096,1);
---c{n}:mod(var(--clk) + {n * 17},105);
---attack{n}:calc(var(--sight{n})*clamp(0,10 - var(--c{n}),1));
+--attack{n}:calc(var(--sight{n})*clamp(0,10 - abs(round(var(--alert{n}),1) - {strike}),1));
+--chase{n}:calc(var(--pulse)*var(--playing)*(var(--sight{n}) - var(--attack{n}))*clamp(0,round(hypot(var(--dx{n}),var(--dy{n})),1) - 72,1));
+--walk{n}:calc((var(--sight{n}) - var(--attack{n}))*mod(round(down,var(--alert{n})/7,1),2));
 """)
         targets.append(f"var(--range{n})")
         kills.append(f"1 - var(--alive{n})")
-        attacks.append(f"var(--sight{n})*max(0,1 - var(--c{n}))")
+        attacks.append(
+            f"var(--sight{n})*max(0,1 - abs(round(var(--alert{n}),1) - {strike}))"
+        )
         counter(
             regs,
             f"hits{n}",
             f"var(--shoot)*var(--aim{n})*max(0,1 - abs(var(--range{n}) - var(--nearest)))",
         )
-        sprite(t, kind + "A1", f"calc(var(--alive{n}) - var(--attack{n}))")
-        sprite(t, kind + "E1", f"var(--attack{n})")
         sprite(
-            t, kind + ("M0" if kind == "TROO" else "L0"), f"calc(1 - var(--alive{n}))"
+            t,
+            kind + "A1",
+            f"calc(var(--alive{n}) - var(--attack{n}) - var(--walk{n}))",
+            n,
+        )
+        sprite(t, kind + "B1", f"var(--walk{n})", n)
+        sprite(t, kind + "E1", f"var(--attack{n})", n)
+        sprite(
+            t,
+            kind + ("M0" if kind == "TROO" else "L0"),
+            f"calc(1 - var(--alive{n}))",
+            n,
         )
     x, y = level.xy(level.switches[0])
     rules.append(f"""
@@ -420,6 +532,15 @@ def scene(level, art):
         walls.append(
             f'<div class="wall" style="width:{_num(w + 0.2)}px;height:{h}px;transform:translate3d({x}px,{-high}px,{y}px) rotateY({_num(angle, 6)}rad);--shade:{_num(max(0, (205 - light) / 300))}"><b style="transform:scale({_num((w + 0.2) / tw, 5)},{_num(h / th, 5)})">@wall{key}@</b></div>'
         )
+    for door in level.panels:
+        h = door.travel
+        for (x, y), (u, v), key in door.faces:
+            w = math.hypot(u - x, v - y)
+            tw, th = textures[key]
+            angle = -math.atan2(v - y, u - x)
+            walls.append(
+                f'<div class="wall panel" style="width:{w}px;height:{h}px;transform:translate3d({x}px,{-door.floor - h}px,{y}px) rotateY({angle:.6f}rad)"><b style="transform:translateY(calc(-1px*var(--lift{door.sector}))) scale({w / tw},{h / th})">@wall{key}@</b></div>'
+            )
     colors = {}
     for sector, poly in level.floor:
         floor, _, base, lid, light, *_ = level.sectors[sector]
@@ -489,6 +610,43 @@ def build():
     art.hud(first_ammo=0, max_hp=4)
     art.sprites(monsters=False)
     sprites, rules = combat(level, art, regs)
+    rules += doors(level, regs)
+    # Compute shared values once, instead of expanding the entire CSS
+    # expression tree into every combat, movement and rendering rule.
+    derived = [
+        "packet",
+        "phase",
+        "previous",
+        "arrivals",
+        "digit0",
+        "digit1",
+        "digit2",
+        "fresh",
+        "down",
+        "enable",
+        "blocked",
+        "ok",
+        "px",
+        "py",
+        "pz",
+        "mask",
+        "pulse",
+        "run",
+        "turn",
+        "side",
+        "firing",
+        "shoot",
+        "nearest",
+    ]
+    for i in range(len(level.guards)):
+        derived.extend(
+            f"{key}{i}"
+            for key in ("dx", "dy", "sight", "depth", "range", "attack", "alive")
+        )
+    regs.css.extend(
+        f'@property --{k}{{syntax:"<number>";inherits:true;initial-value:0}}'
+        for k in derived
+    )
     map_style = automap(level, art)
     page = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
     keep = {

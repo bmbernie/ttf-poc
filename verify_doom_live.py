@@ -13,7 +13,7 @@ from time import monotonic
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
-from doom_live import EM, ROOT, WAD, Level
+from doom_live import EM, KEY_SENSOR, RELEASE_SENSOR, ROOT, WAD, Level
 
 PAGE = ROOT / "doom-live.html"
 
@@ -21,9 +21,15 @@ PAGE = ROOT / "doom-live.html"
 def verify_font():
     page = PAGE.read_bytes()
     assert b"default-src 'none'" in page
+    # Only the empty keyboard timing elements may use SVG. All graphics
+    # remain font outlines, and the input path must be entirely scriptless.
+    without_sensors = page
+    for sensor in (KEY_SENSOR, RELEASE_SENSOR):
+        assert page.count(sensor.encode()) == 1
+        without_sensors = without_sensors.replace(sensor.encode(), b"")
     assert not re.search(
         rb"<(script|img|canvas|svg|video|iframe|object|link)\b|javascript:|@import|{{",
-        page,
+        without_sensors,
         re.IGNORECASE,
     )
     (url,) = re.findall(rb"url\(([^)]*)\)", page)
@@ -81,7 +87,13 @@ def verify_font():
             }
             assert read("\uf004", **features) == level.grid.getpixel((x, y)), (x, y)
             assert read("\uf004", sght=1, **features) == sight.getpixel((x, y)), (x, y)
-    assert sight.getpixel(level.cell(level.spawn)) == 0
+    assert sight.getpixel(level.cell(level.spawn)) == 1 << 8
+    assert {d.sector for d in level.panels} == {4, 68, 76, 81}
+    for key in ("r", "R", " "):
+        for i in range(10):
+            assert read("w" * i + key, calt=1) == 1537 + i % 3
+            assert read("w" * i + key + "d", calt=1) == read("w" * i + "xd", calt=1)
+
     for i, t in enumerate(level.guards):
         assert sight.getpixel(level.cell(t)) & (1 << i)
     # Verify that the walkable component of spawn includes the exit trigger.
@@ -159,6 +171,7 @@ def verify_browser():
             return check(
                 lambda s: (
                     all(s["ttl" + k] == 0 for k in "wasdfqe")
+                    and s["held"] == s["chord"] == 0
                     and s["mouse"] == 0
                     and s["cool"] == 0
                 )
@@ -175,6 +188,7 @@ def verify_browser():
         page.keyboard.press("w")
         check(lambda s: s["oldY"] < 1600)
         assert stopped()["oldY"] == 1582
+        assert read()["my8"] > 1136
         page.keyboard.press("w")
         check(lambda s: s["oldY"] < 1582)
         assert stopped()["oldY"] == 1564
@@ -212,21 +226,82 @@ def verify_browser():
             read = start()
             check(lambda s: s["clock"] > 1)
             page.keyboard.down(first)
+            page.wait_for_timeout(210)
             page.keyboard.down(last)
-            check(lambda s: s["chord"] == 9)
-            page.wait_for_timeout(520)
+            check(lambda s: s["chord"] == 9 and s["held"] == 1)
             before = read()
-            assert before["ang"] == 3 and before["oldY"] < 1600
-            for _ in range(10):
+            # No repeat events. Both keys must continue through the delay.
+            check(
+                lambda s, before=before: (
+                    s["ang"] >= before["ang"] + 7 and s["oldY"] < before["oldY"] - 24
+                )
+            )
+            before = read()
+            for _ in range(7):
                 page.keyboard.down(last)
                 page.wait_for_timeout(35)
-            page.keyboard.up(last)
+            after = read()
+            assert (
+                after["chord"] == 9
+                and after["ang"] > before["ang"]
+                and after["oldY"] < before["oldY"]
+            ), after
             page.keyboard.up(first)
-            after = stopped()
-            assert after["ang"] >= 10 and after["oldY"] < before["oldY"] - 28, after
-            page.keyboard.press("d")
-            check(lambda s: s["ang"] != after["ang"])
-            assert stopped()["oldY"] == after["oldY"]
+            page.keyboard.down(last)
+            check(lambda s, last=last: s["chord"] == (8 if last == "d" else 1))
+            page.keyboard.up(last)
+            stopped()
+        # Both keys remain down beyond the repeat delay, even with no OS
+        # repeats. Movement follows a circle and can run into geometry.
+        read = start()
+        check(lambda s: s["clock"] > 1)
+        page.keyboard.down("w")
+        page.keyboard.down("d")
+        check(lambda s: s["chord"] == 9)
+        page.wait_for_timeout(1850)
+        angle = read()["ang"]
+        check(lambda s: s["chord"] == 9 and s["ang"] != angle)
+        page.keyboard.up("d")
+        page.keyboard.up("w")
+        stopped()
+        read = start()
+        check(lambda s: s["clock"] > 1)
+        page.keyboard.press("f")
+        check(lambda s: s["hits8"] == 1)
+        stopped()
+        page.keyboard.press("f")
+        check(lambda s: s["hits8"] == 2)
+        for x, y, sector, height in (
+            (2288, 480, 4, 84),
+            (3808, 1824, 68, 196),
+            (3808, 2560, 81, 68),
+        ):
+            read = start(x, y)
+            check(lambda s: s["clock"] > 2)
+            page.keyboard.press("Space")
+            check(lambda s, k=f"lift{sector}", h=height: s[k] == h)
+        # Walk into a closed door facing north. Guard 2 is on the far side.
+        read = start(3808, 2060)
+        check(lambda s: s["clock"] > 2 and s["seen"] == 12)
+        page.keyboard.down("w")
+        check(lambda s: s["oldY"] == 2030)
+        page.wait_for_timeout(180)
+        page.keyboard.up("w")
+        assert read()["oldY"] == 2030 and read()["sight2"] == 0
+        page.keyboard.press("Space")
+        check(lambda s: s["lift76"] == 68 and s["sight2"] == 1)
+        page.keyboard.down("w")
+        check(lambda s: s["oldY"] < 1980)
+        page.keyboard.up("w")
+        # Check the other side independently, then confirm retreat closes it.
+        read = start(3808, 1960)
+        check(lambda s: s["clock"] > 2)
+        page.keyboard.press("r")
+        check(lambda s: s["lift76"] == 68)
+        page.keyboard.down("w")
+        check(lambda s: s["oldY"] < 1870)
+        page.keyboard.up("w")
+        check(lambda s: s["lift76"] == 0, 12)
         read = start(3712, 896)
         check(lambda s: s["seen"] == 2)
         page.keyboard.press("f")
@@ -243,7 +318,7 @@ def verify_browser():
         check(lambda s: s["won"] == 1)
         browser.close()
         print(
-            "Passed offline Chrome taps, repeats, overlapping inputs, mouse fire, pause, combat, death, medikit and exit checks with JavaScript disabled."
+            "Passed offline Chrome taps, sustained chords, mouse fire, pause, doors, combat, death, medikit and exit checks with JavaScript disabled."
         )
 
 

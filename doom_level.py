@@ -2,6 +2,7 @@
 
 import math
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -32,6 +33,19 @@ def clip(poly, a, b):
             result.append(p)
         prev, d = p, e
     return result
+
+
+@dataclass
+class Door:
+    sector: int
+    floor: int
+    travel: int
+    faces: list
+
+    @property
+    def bounds(self):
+        xs, ys = zip(*(p for a, b, _ in self.faces for p in (a, b)))
+        return min(xs), min(ys), max(xs), max(ys)
 
 
 class Level:
@@ -102,6 +116,20 @@ class Level:
         x, y = min(xs) - 32, min(ys) - 32
         u, v = max(xs) + 32, max(ys) + 32
         self.origin = (x, v)
+        self.panels = []
+        for sector in sorted(self.doors):
+            faces = []
+            for a, b, _, _, _, r, l in self.lines:
+                if l != 65535 and self.sides[l][-1] == sector:
+                    faces.append(
+                        (
+                            self.xy(self.verts[a]),
+                            self.xy(self.verts[b]),
+                            name(self.sides[r][2]),
+                        )
+                    )
+            floor = self.sectors[sector][0]
+            self.panels.append(Door(sector, floor, self.ceils[sector] - floor, faces))
         self.step = max(8, math.ceil(max(u - x, v - y) / 900))
         self.width = math.ceil((u - x) / self.step)
         self.height = math.ceil((v - y) / self.step)
@@ -112,6 +140,15 @@ class Level:
             for t in self.things
             if t[3] in (3001, 3004, 9) and t[4] & 2 and not t[4] & 16
         ]
+        # Bring two shotgunners from the hard placement set into the west
+        # stairwell and computer room. Add a visible opening encounter.
+        if level == "E1M1":
+            self.guards.extend(
+                t
+                for t in self.things
+                if t[3] == 9 and self.xy(t) in ((1040, 1360), (2496, 672))
+            )
+            self.guards.append((1056, -3152, 270, 3004, 7))
         if len(self.guards) > 10:
             raise ValueError("Too many sentries for the sight register")
 
@@ -148,6 +185,35 @@ class Level:
                     width=max(1, round(24 / self.step)),
                 )
 
+    def patrol(self, t):
+        """Grow a same-floor rectangle around a monster without crossing doors."""
+        x, y = self.xy(t)
+        left = right = x
+        top = bottom = y
+        z = self.grid.getpixel(self.cell(t))
+
+        def clear(a, b, c, d):
+            if any(
+                a <= u and c >= p and b <= v and d >= q
+                for p, q, u, v in (door.bounds for door in self.panels)
+            ):
+                return False
+            area = self.grid.crop(
+                (a // self.step, b // self.step, c // self.step + 1, d // self.step + 1)
+            )
+            return area.getextrema() == (z, z)
+
+        for _ in range(12):
+            if clear(left - 8, top, right, bottom):
+                left -= 8
+            if clear(left, top - 8, right, bottom):
+                top -= 8
+            if clear(left, top, right + 8, bottom):
+                right += 8
+            if clear(left, top, right, bottom + 8):
+                bottom += 8
+        return left, top, right, bottom
+
     def wall_faces(self):
         for a, b, flags, t, tag, r, l in self.lines:
             for p, q, front, back in ((a, b, r, l), (b, a, l, r)):
@@ -181,6 +247,7 @@ class Level:
         names = self.wad["PNAMES"]
         patches = [name(p) for (p,) in struct.iter_unpack("<8s", names[4:])]
         needed = {v[4] for v in self.wall_faces()}
+        needed.update(key for door in self.panels for _, _, key in door.faces)
         for table in ("TEXTURE1", "TEXTURE2"):
             if table not in self.wad:
                 continue

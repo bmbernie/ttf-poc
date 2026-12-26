@@ -6,7 +6,7 @@ Experiments in animation and games using TrueType fonts. The HTML demos open loc
 
 Put the shareware `doom1.wad` beside [doom_live.py](doom_live.py), install the [Python dependencies](#run-directly-in-python) and run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local. The live build needs no C compiler.
 
-Tap for a short action, or hold to repeat after your system's keyboard delay. Try **W + D** together to move and turn. Hold the left mouse button on the view to keep firing while you move. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
+Press **F** twice to take down the first guard. Tap a key for a short action or hold **W + D** to move and turn continuously. Hold the left mouse button on the view to keep firing while you move. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
 
 | Keys | Action |
 | --- | --- |
@@ -14,11 +14,12 @@ Tap for a short action, or hold to repeat after your system's keyboard delay. Tr
 | A / D | Turn left or right |
 | Q / E | Strafe left or right |
 | F / left mouse button | Fire at the nearest enemy in your sights |
+| Space / R | Open a nearby door when the prompt appears |
 | X | Cancel keyboard actions or close the map |
 | M | Pause and show the automap. Press X or a movement key to resume |
 | F5 | Restart |
 
-Keys light up while their actions are active. Each press lasts three game ticks (about 86 ms at full speed). The font encodes up to three recent letters and a repeating sequence number so that another copy of the same letter refreshes the action. The script-free page sees typed letters and system repeats. It cannot see individual key releases. Press the keys together (within about 170 ms) to form a combination. After the keyboard's initial repeat delay, repeats of the last key refresh the entire combination. Releasing only one key may leave the combination active while the other repeats. Release both or tap X to clear it.
+Keys light up while their actions are active. A quick tap lasts three ticks (about 86 ms at full speed). Holding multiple keys keeps their actions running together through the initial system repeat delay. The script-free controls can detect a release but cannot tell which key went up. A release clears the combination. The next typed letter or system repeat starts the remaining action. If the OS sends no repeat, press the remaining key again.
 
 ### How the live loop works
 
@@ -26,7 +27,11 @@ Keys light up while their actions are active. Each press lasts three game ticks 
 
 [The HTML template](doom_live.template.html) uses a glyph at 1,600 px per em to place a one-pixel marker in a hidden scroll container. A view timeline reads the marker position as a number. On the next layout pass that number selects a new OpenType alternate. CSS computes movement, targeting, perspective and state updates around these font lookups. A stepped CSS animation caps the loop at 35 ticks per second. Slow layout can reduce the rate.
 
-This is a partial E1M1 implementation. The six enemies are stationary, doors start open, sight is two-dimensional, and weapon, damage and pickup rules are simplified. It has no sound. The browser runs no JavaScript, WebAssembly, native Doom code or TrueType hinting program for the game logic. Use the Windows player below for doomgeneric and other supported WADs.
+The input font packs the last three letters and a sequence number into the text field's width. Two hidden SVG elements use declarative SMIL timing to report keyboard activity through their widths. The first tracks the interval between a keypress and a release or focus loss. The second catches a release and a new press within the same frame. Neither draws any part of the game.
+
+Four vertical doors block movement and line of fire until raised. Doors stay open while you are near them and close about four seconds after you move away. The nine enemies include the six original medium-difficulty placements, two shotgunners from the harder setting and a guard added to the opening view. They pursue the player within local, level-floor bounds. Visibility uses a two-dimensional grid computed at each enemy's starting position plus a live check against the door panels.
+
+This is a partial E1M1 implementation with simplified weapon, damage, enemy and pickup rules. It has no sound. The browser runs no JavaScript, WebAssembly, native Doom code or TrueType hinting program for the game logic. Use the Windows player below for doomgeneric and other supported WADs.
 
 ### Check the live build
 
@@ -38,7 +43,7 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     uv pip install playwright==1.66.1
     python verify_doom_live.py --browser
 
-The browser checks cover taps, repeats, combined movement and fire, and mouse input. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
+The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
 
 ## Hangar · Doom in a browser font
 

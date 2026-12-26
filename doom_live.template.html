@@ -18,7 +18,8 @@ main{
 --map:0;
 --mouse:0;
 --focused:0;
---packet:round(var(--cmd),1);
+--use:clamp(0,round(var(--cmd),1) - 1536,1);
+--packet:calc((1 - var(--use))*round(var(--cmd),1) + var(--use)*(1 + 512*(round(var(--cmd),1) - 1537)));
 --p1:calc(var(--packet) - 1);
 --pr:round(var(--prior),1);
 --phase:round(down,var(--p1)/512,1);
@@ -41,7 +42,7 @@ main{
 --yaw:calc(round(var(--ang),1)*3deg);
 --sy:sin(var(--yaw));
 --cy:cos(var(--yaw));
---ok:clamp(0,round(var(--cell),1),1);
+--ok:calc((1 - var(--blocked))*clamp(0,round(var(--cell),1),1));
 --px:round(calc(var(--ok)*var(--newX) + (1 - var(--ok))*var(--oldX)),1);
 --py:round(calc(var(--ok)*var(--newY) + (1 - var(--ok))*var(--oldY)),1);
 --pz:round(calc(var(--ok)*var(--cell) + (1 - var(--ok))*var(--oldZ)),1);
@@ -58,7 +59,9 @@ section{box-shadow:0 0 0 2px #55463f,0 18px 45px #0009;aspect-ratio:8/5;containe
 .world{position:absolute;left:50%;top:50%;transform-style:preserve-3d;transform:translateZ(50cqw) rotateY(var(--yaw)) translate3d(calc(var(--px)*-1px),calc((var(--pz) - 1024 + 41)*1px),calc(-1px*var(--py)))}
 .world *{position:absolute;top:0;left:0;transform-origin:0 0}
 .wall{backface-visibility:hidden;background:#554940}
-.wall:after{content:'';position:absolute;inset:0;background:rgb(0 0 0 / var(--shade))}
+.panel{background:transparent;overflow:hidden}
+.prompt{position:absolute;top:57%;left:50%;transform:translateX(-50%);padding:.45em .8em;color:#ffdc95;background:#170e08de;font:bold 1.6cqw Consolas,monospace;opacity:var(--prompt)}
+.wall:not(.panel):after{content:'';position:absolute;inset:0;background:rgb(0 0 0 / var(--shade))}
 .world b{font:200px/1 Engine}
 .flat{background-image:linear-gradient(#0002 1px,transparent 1px),linear-gradient(90deg,#0002 1px,transparent 1px);background-size:64px 64px}
 .hud{font:62.5cqw/1 Engine;white-space:nowrap}
@@ -93,11 +96,12 @@ kbd{color:#f7d199;font:inherit;font-weight:bold;padding:2px 4px;border-radius:3p
 <header><b aria-label="Doom">@logo@</b><strong>E1M1 / HANGAR</strong><span>LIVE</span><output>KILLS </output></header>
 <section><div class="clip"><div class="cam"><div class="world">{{WORLD}}</div></div></div><div class="hud"><span style="opacity:calc(1 - var(--flash))">@gun@</span><span style="opacity:var(--flash)">@shot@</span>@hud@<span style='font-feature-settings:"bull" calc(1 + round(var(--used),1))'>&#xf002;</span><span style='font-feature-settings:"hlth" calc(1 + min(4,round(var(--wounds),1)))'>&#xf003;</span><div class="map">@map@<i></i><small>■ EXIT</small></div></div>
 <div class="reticle" style="opacity:calc(1 - var(--map))"></div>
+<div class="prompt">SPACE / OPEN</div>
 <div class="end" style="opacity:var(--dead)">YOU DIED<small>Reload to restart</small></div>
 <div class="end" style="opacity:var(--won)">HANGAR FINISHED<small>Reload to play again</small></div>
 {{KEYS}}</section>
 <footer>
 <span><kbd style="--down:var(--pressw)">W</kbd><kbd style="--down:var(--presss)">S</kbd> Move</span><span><kbd style="--down:var(--pressa)">A</kbd><kbd style="--down:var(--pressd)">D</kbd> Turn</span><span><kbd style="--down:var(--pressq)">Q</kbd><kbd style="--down:var(--presse)">E</kbd> Strafe</span>
-<span><kbd style="--down:var(--firing)">F / Mouse</kbd> Fire</span><span><kbd>X</kbd> Stop</span><span><kbd style="--down:var(--map)">M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
+<span><kbd style="--down:var(--firing)">F / Mouse</kbd> Fire</span><span><kbd>Space</kbd> Open</span><span><kbd>X</kbd> Stop</span><span><kbd style="--down:var(--map)">M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
 </footer>
 </main></html>
