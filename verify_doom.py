@@ -69,17 +69,35 @@ def main():
         )
     print("256 random draws, 967 states and all 8192 movement angles passed.")
 
+    def check_column(start, step, dy, count):
+        words = [part for n in (start, step) for part in (n & 4095, n >> 12 & 2047)]
+        assert run("D", *words, dy, count)[:count] == [
+            ((start + (dy + i) * step) >> 16) & 127 for i in range(count)
+        ], (start, step, dy, count)
+
+    def check_span(start, step, count):
+        parts = [n >> shift & 255 for n in (start, step) for shift in (16, 24, 0, 8)]
+        packed = [(start + i * step) & 0xFFFFFFFF for i in range(count)]
+        assert run("S", *parts, count)[:count] == [
+            n >> 26 | ((n >> 4) & 4032) for n in packed
+        ], (start, step, count)
+
     for _ in range(256):
         start, step = rng.getrandbits(32), rng.getrandbits(32)
         dy = rng.randint(-100, 99)
-        words = [part for n in (start, step) for part in (n & 4095, n >> 12 & 2047)]
-        assert run("D", *words, dy, 200) == [
-            ((start + (dy + i) * step) >> 16) & 127 for i in range(200)
-        ]
-        parts = [n >> shift & 255 for n in (start, step) for shift in (16, 24, 0, 8)]
-        packed = [(start + i * step) & 0xFFFFFFFF for i in range(320)]
-        assert run("S", *parts, 320) == [n >> 26 | ((n >> 4) & 4032) for n in packed]
-    print("133120 column and span texture coordinates passed.")
+        check_column(start, step, dy, 200)
+        check_span(start, step, 320)
+
+    # Exercise no-wrap fast paths, 1-pixel tails, exact wrap boundaries, and y->x carry wrap.
+    for count in (1, 15, 16, 17, 31, 33, 199, 200):
+        check_column(0, 65536, 0, count)
+        check_column((1 << 23) - 16 * 4096, 4096, 0, count)
+        check_column((1 << 23) - 1, (1 << 23) - 1, -5, count)
+    for count in (1, 15, 16, 17, 31, 33, 319, 320):
+        check_span(0x00100020, 0x01000200, count)
+        check_span(0xFFFFF800, 0x00000100, count)
+        check_span(0xFFFFFFFF, 0xFFFFFFFF, count)
+    print("133120 random + boundary column and span texture coordinates passed.")
 
 
 if __name__ == "__main__":
