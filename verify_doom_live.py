@@ -13,6 +13,7 @@ from time import monotonic
 
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
+from PIL import Image
 
 from doom_level import MAX_STEP_UP
 from doom_live import EM, ROOT, SENSORS, WAD, Level
@@ -838,6 +839,9 @@ def verify_browser(
                 )
             path = Path(tmp) / "test.html"
             path.write_text(text, encoding="utf8")
+            return load_page(path)
+
+        def load_page(path):
             page.goto(path.as_uri())
             root = client.send("DOM.getDocument")["root"]["nodeId"]
             main = client.send(
@@ -897,8 +901,53 @@ def verify_browser(
             (verify_switches if switches else verify_actions)(page, ready)
             browser.close()
             return
-        read = start()
-        check(lambda s: s["clock"] > 1 and s["cell"] == 1024)
+
+        def check_spawn():
+            state = check(lambda s: s["clock"] >= 3 and s["focused"])
+            expected = {
+                "oldX": 1856,
+                "oldY": 1600,
+                "oldZ": 1024,
+                "eye": 1024,
+                "cell": 1024,
+                "ang": 0,
+                "wounds": 0,
+                "used": 0,
+                "started": 0,
+            }
+            actual = {k: state[k] for k in expected}
+            assert actual == expected, actual
+            # A live HUD and a valid cell can coexist with a camera under
+            # the floor. The blue pool should occupy part of the actual view.
+            with Image.open(io.BytesIO(page.screenshot())) as shot:
+                pixels = shot.convert("RGB").resize((160, 90))
+                blue = sum(
+                    n
+                    for n, (r, g, b) in pixels.getcolors(160 * 90)
+                    if b > 25 and b > 2 * max(r, g)
+                )
+                assert blue > 75, f"Spawn pool missing ({blue} blue pixels)"
+
+        # Exercise the real local file, then force the fallback font to
+        # persist across several layouts and supply Engine via CDP CSS.
+        # JavaScript stays disabled, including during the simulated delay.
+        read = load_page(PAGE)
+        check_spawn()
+        (face,) = re.findall(r"@font-face\{[^}]+\}", source)
+        delayed = Path(tmp) / "delayed.html"
+        delayed.write_text(source.replace(face, ""), encoding="utf8")
+        read = load_page(delayed)
+        page.wait_for_timeout(350)
+        waiting = read()
+        assert all(waiting[k] == 0 for k in ("clock", "ang", "oldZ", "wounds", "used"))
+        frame = client.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        sheet = client.send("CSS.createStyleSheet", {"frameId": frame})["styleSheetId"]
+        client.send("CSS.setStyleSheetText", {"styleSheetId": sheet, "text": face})
+        check_spawn()
+        print(
+            "Passed live and delayed-font launches with the spawn pool visible.",
+            flush=True,
+        )
 
         def settled():
             return check(

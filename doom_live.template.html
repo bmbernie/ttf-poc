@@ -13,6 +13,15 @@
 @keyframes beats{to{--beat:35}}
 body{animation:beats 1s steps(35,end) infinite;margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 20%,#28211e,#0e0d0e 74%);color:#d6c8b5;overflow:hidden;font:clamp(11px,1.25vw,14px) Consolas,monospace}
 {{REGS}}
+/* While Chrome decodes Engine, fallback advances are not game data.
+   Wait for the clock glyph's 73rd alternate before starting feedback. */
+@property --fontProbe{syntax:"<integer>";inherits:false;initial-value:0}
+@keyframes measureFont{from{--fontProbe:0}to{--fontProbe:1601}}
+html{container-name:boot;timeline-scope:--probe;animation:measureFont linear both;animation-timeline:--probe}
+@container boot not style(--fontProbe:73){
+  body:before{content:"Loading Hangar…";position:absolute;pointer-events:none}
+  main{animation-name:none;opacity:0}
+}
 main{
 {{COMBAT}}
 --pulse:calc((1 - var(--map))*clamp(0,abs(round(var(--beat),1) - round(var(--last),1)),1));
@@ -115,6 +124,7 @@ kbd{color:#f7d199;font:inherit;font-weight:bold;padding:2px 4px;border-radius:3p
 .end small{font:1.6cqw Consolas,monospace;margin-top:1em;color:white}
 .reticle{position:absolute;left:50%;top:42%;width:.52cqw;height:.52cqw;border-radius:50%;background:#ffffd0;box-shadow:0 0 0 1px #411;transform:translate(-50%,-50%)}
 </style>
+<div class="bus" aria-hidden="true"><span style='font-feature-settings:"tick" 73'>&#xf005;</span><i style="view-timeline:--probe x"></i></div>
 <main>{{BUS}}
 <header><b aria-label="Doom">@logo@</b><strong>E1M1 / HANGAR</strong><span>LIVE</span><output>KILLS </output></header>
 <section><div class="clip"><div class="cam"><div class="world">{{WORLD}}</div></div></div><div class="hud"><span style="opacity:calc(1 - var(--flash))">@gun@</span><span style="opacity:var(--flash)">@shot@</span>@hud@<span style='font-feature-settings:"bull" calc(1 + round(var(--used),1))'>&#xf002;</span><span style='font-feature-settings:"hlth" calc(1 + min(4,round(var(--wounds),1)))'>&#xf003;</span><div class="map">@map@<i></i><small>■ EXIT</small></div></div>
