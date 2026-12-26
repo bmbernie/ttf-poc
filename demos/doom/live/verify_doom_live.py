@@ -446,6 +446,29 @@ def verify_signals(page, start, client):
             stack = stack[:-1]
             expect(stack)
 
+    # On a slow frame the S release can win the held sensor while the W
+    # packet arrives separately. Reproduce that signal order regardless of
+    # display refresh rate. After the swap even W repeats must preserve F.
+    read = start()
+    hold("efs")
+    page.keyboard.up("s")
+    expect("ef", pending=1)
+    frame = client.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+    sheet = client.send("CSS.createStyleSheet", {"frameId": frame})["styleSheetId"]
+    client.send(
+        "CSS.setStyleSheetText",
+        {"styleSheetId": sheet, "text": "main{--held:0!important}"},
+    )
+    page.keyboard.down("w")
+    expect("efw", held=0)
+    client.send("CSS.setStyleSheetText", {"styleSheetId": sheet, "text": ""})
+    for _ in range(3):
+        page.keyboard.down("w")
+        page.wait_for_timeout(34)
+    expect("efw", pressf=1, pending=0, candidate=0)
+    unwind("efw")
+    print("Passed repeated W after S release while holding E and F.", flush=True)
+
     # Chrome sometimes delivers all three keyups as a single SMIL event.
     # Recreate that observable prefix deterministically by withholding the
     # other two events. First retain the older actions, then clear them if

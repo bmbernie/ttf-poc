@@ -391,7 +391,13 @@ def keyboard(regs):
     regs.store(
         "pending",
         [
-            ("max(1 - var(--enable),var(--fresh)*var(--down),var(--reassert))", 0),
+            # A distinct packet accepted on the surviving stack consumes
+            # the pending release even if keyup won the held sensor. Otherwise
+            # repeats of the new direction can pop a second, unrelated key.
+            (
+                "max(1 - var(--enable),var(--fresh)*var(--activeInput),var(--reassert))",
+                0,
+            ),
             ("var(--edge)", "min(1,var(--drop))"),
         ],
     )
