@@ -11,6 +11,10 @@ concurrency:
 
 jobs:
   regressions:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, signals, navigation, switches, actions]
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -23,4 +27,4 @@ jobs:
             requirements.txt
             requirements-test.txt
       - run: python -m pip install -r requirements-test.txt
-      - run: python -u check_regressions.py
+      - run: python -u check_regressions.py --suite ${{ matrix.suite }}

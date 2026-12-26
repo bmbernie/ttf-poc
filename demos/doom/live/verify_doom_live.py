@@ -1129,11 +1129,16 @@ def verify_browser(
         page.keyboard.up("d")
         settled()
         page.keyboard.down("a")
-        check(lambda s: s["tooHigh"] == 1)
+        # The rejected look-up only pulses for a layout. Observe the actual
+        # blocked position over several ticks, even if polling misses that pulse.
+        at_wall = check(lambda s: s["oldX"] < 926 and s["pressa"] == 1)
+        assert at_wall["oldZ"] == 1016 and at_wall["oldX"] >= 920
         page.wait_for_timeout(230)
+        pushing = read()
+        assert pushing["pressa"] and pushing["clock"] != at_wall["clock"]
         page.keyboard.up("a")
-        at_wall = settled()
-        assert at_wall["oldZ"] == 1016 and 920 <= at_wall["oldX"] < 926
+        for state in (pushing, settled()):
+            assert state["oldX"] == at_wall["oldX"] and state["oldZ"] == 1016
         print("Passed two stair round trips and the one-way landing drop.", flush=True)
         read = ready()
         page.keyboard.press("w")

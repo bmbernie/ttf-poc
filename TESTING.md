@@ -7,7 +7,7 @@ python -m pip install -r requirements-test.txt
 python check_regressions.py
 ```
 
-The same command runs on Windows for pushes and pull requests. It fails on the first failed suite. A missing browser or disabled Python assertions also fail the run.
+On pushes and pull requests, Windows runners execute the five suites independently so that one failure cannot hide another. To reproduce a single job, append `--suite core`, `--suite signals`, `--suite navigation`, `--suite switches` or `--suite actions` to the command above. A missing browser or disabled Python assertions also fail the run.
 
 - Unit tests cover the font programs, diagnostics, native pack loading and demo links. The animation tests rebuild each demo in isolation and compare its shipped assets, ignoring text line endings.
 - A generated arena supplies synthetic level data and one-pixel graphics. The check builds the production Live font and HTML in a temporary directory. It verifies the font tables, every height and sight lookup, the route to the exit and the script-free page.
