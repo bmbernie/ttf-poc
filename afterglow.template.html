@@ -112,9 +112,9 @@ transform:translate(calc(17cqw * cos(var(--bend))),calc(7cqw * sin(2 * var(--ben
 }
 /* One sampled half of the whale is rendered twice, with opposite depth. */
 section.ocean{background:radial-gradient(ellipse 82% 125% at 61% -25%,#40efe8 0%,#06607f 34%,#052641 60%,#03091d 90%)}
-.ocean:before{content:"";position:absolute;inset:-10% -25%;background:repeating-conic-gradient(from 158deg at 60% -24%,#70eaff00 0deg,#70eaff20 3deg,#70eaff00 6deg 11deg,#70eaff11 13deg,#70eaff00 15deg 19deg);mask-image:linear-gradient(#000,transparent 85%);filter:blur(.65cqw);animation:shafts 8s ease-in-out infinite}
+section.ocean:before{content:"";position:absolute;inset:-10% -25%;background:repeating-conic-gradient(from 158deg at 60% -24%,#70eaff00 0deg,#70eaff20 3deg,#70eaff00 6deg 11deg,#70eaff11 13deg,#70eaff00 15deg 19deg);mask-image:linear-gradient(#000,transparent 85%);filter:blur(.65cqw);animation:shafts 8s ease-in-out infinite}
 @keyframes shafts{50%{transform:translateX(-5%) skewX(6deg)}}
-.ocean:after{content:"";position:absolute;inset:0 0 92%;background:repeating-radial-gradient(ellipse 60% 7% at 60% 10%,#97fffa88,transparent 24%,#50ede044 43%,transparent 70%);mask-image:linear-gradient(#000,transparent);animation:glitter 4s ease-in-out infinite}
+section.ocean:after{content:"";position:absolute;inset:0 0 92%;background:repeating-radial-gradient(ellipse 60% 7% at 60% 10%,#97fffa88,transparent 24%,#50ede044 43%,transparent 70%);mask-image:linear-gradient(#000,transparent);animation:glitter 4s ease-in-out infinite}
 @keyframes glitter{50%{scale:1.2 1.4;opacity:.6}}
 .ocean .dust:before,.ocean .dust:after{animation-duration:9s}
 .ocean .distant:before,.ocean .distant:after{animation-duration:23s}
