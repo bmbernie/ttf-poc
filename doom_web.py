@@ -527,7 +527,7 @@ class Art:
                 offset=256,
             )
 
-    def hud(self, first_ammo=None):
+    def hud(self, first_ammo=None, max_hp=6):
         bar = sheet()
         self.put(bar, "STBAR", 0, 168)
         self.put(bar, "STARMS", 104, 168)
@@ -551,7 +551,7 @@ class Art:
             if i:
                 number(bar, 0, 288, 173 + i * 6, True)
         self.add("hud", bar)
-        for hp in range(7):
+        for hp in range(max_hp + 1):
             layer = sheet()
             number(layer, min(hp, 4) * 25, 90, 171)
             number(layer, max(hp - 4, 0) * 25, 221, 171)
@@ -566,17 +566,20 @@ class Art:
             number(layer, ammo, 288, 173, True)
             self.add(f"ammo{ammo}", layer)
 
-    def sprites(self):
-        for gun, keys in [
-            ("gun", ["PISGA0"]),
-            ("rest", ["PISGA0"]),
-            ("shot", ["PISGB0", "PISFA0"]),
-        ]:
+    def sprites(self, monsters=True):
+        weapons = (
+            [("gun", ["PISGA0"]), ("rest", ["PISGA0"]), ("shot", ["PISGB0", "PISFA0"])]
+            if monsters
+            else [("gun", ["PISGA0"]), ("shot", ["PISGB0", "PISFA0"])]
+        )
+        for gun, keys in weapons:
             img = sheet()
             for key in keys:
                 x, y = struct.unpack_from("<hh", self.wad[key], 4)
                 self.put(img, key, -x, -y + int(gun == "rest"))
             self.add(gun, img)
+        if not monsters:
+            return
         for species in ("TROO", "POSS", "SPOS"):
             for i, pose in enumerate(
                 ["M0" if species == "TROO" else "L0", "A1", "E1", "B1", "C1"]

@@ -26,18 +26,29 @@ def machine(level, art, codes):
     # plus the length modulo three so repeated letters also change its width.
     # Each digit uses three bits. Missing older letters are ignored by CSS.
     keys = "xwasdfqe"
+    prev_glyphs = []
+    older_glyphs = []
     for i, k in enumerate(keys):
         for phase in range(3):
             widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + i + 7 * 8 + 7 * 64)
-        widths[f"prev{k}"] = (7 - i) * 8
-        widths[f"older{k}"] = (7 - i) * 64
+        if i < 7:
+            widths[f"prev{k}"] = (7 - i) * 8
+            widths[f"older{k}"] = (7 - i) * 64
+            prev_glyphs.append(f"prev{k}")
+            older_glyphs.append(f"older{k}")
+        else:
+            # Width (7 - 7) * 8 == (7 - 7) * 64 == 0, so reuse blank.
+            prev_glyphs.append("blank")
+            older_glyphs.append("blank")
         cmap[ord(k)] = cmap[ord(k.upper())] = "k0" + k
     for i in range(32, 127):
         cmap.setdefault(i, "k0x")
 
-    features = []
-    for prefix in ("k0", "k1", "k2", "prev", "older"):
-        features.append(f"@{prefix} = [" + " ".join(prefix + k for k in keys) + "];")
+    features = [
+        *(f"@k{p} = [" + " ".join(f"k{p}{k}" for k in keys) + "];" for p in range(3)),
+        "@prev = [" + " ".join(prev_glyphs) + "];",
+        "@older = [" + " ".join(older_glyphs) + "];",
+    ]
     features.append("""
         @allkeys = [@k0 @k1 @k2];
         feature calt {
@@ -129,7 +140,15 @@ def machine(level, art, codes):
     )
     for (height, mask), key in results.items():
         widths[key] = EM - height
-    feature("sght", {key: [value(mask)] for (height, mask), key in results.items()})
+    # sght is a boolean 0/1 feature: SingleSubst is smaller and faster than AlternateSubst,
+    # and cells with height == mask already have advance width EM - mask.
+    sght_rules = [
+        f"sub {key} by {value(mask)};"
+        for (height, mask), key in results.items()
+        if height != mask
+    ]
+    if sght_rules:
+        features.append("feature sght {\n" + "\n".join(sght_rules) + "\n} sght;")
     widths["rounds"] = widths["health"] = 0
     widths.update(dict.fromkeys(art.glyphs, 0))
     cmap.update(codes)
@@ -216,20 +235,23 @@ def keyboard(regs):
     # from its short action timers, including across the first repeat delay.
     regs.add(
         "gap",
-        "min(42,(round(var(--gap),1) + var(--pulse))*(1 - var(--fresh)))",
+        "min(42,(var(--gp) + var(--pulse))*(1 - var(--fresh)))",
         initial=42,
     )
     regs.add(
         "repeating",
-        "var(--enable)*max(var(--repeat),(1 - var(--fresh))*round(var(--repeating),1))",
+        "var(--enable)*max(var(--repeat),(1 - var(--fresh))*var(--rp))",
     )
     members = []
     rules = [
         """
+--gp:round(var(--gap),1);
+--rp:round(var(--repeating),1);
+--ch:round(var(--chord),1);
 --fresh:min(1,var(--arrivals));
---same:max(0,1 - abs(var(--digit0) - mod(round(var(--prior),1) - 1,8)));
---recent:clamp(0,6 - round(var(--gap),1),1);
---repeat:calc(var(--fresh)*var(--same)*max(var(--recent),(1 - round(var(--repeating),1))*clamp(0,41 - round(var(--gap),1),1)));
+--same:max(0,1 - abs(var(--digit0) - mod(var(--pr) - 1,8)));
+--recent:clamp(0,6 - var(--gp),1);
+--repeat:calc(var(--fresh)*var(--same)*max(var(--recent),(1 - var(--rp))*clamp(0,41 - var(--gp),1)));
 --carry:max(1 - var(--fresh),var(--recent),var(--repeat));"""
     ]
     for i, key in enumerate("wasdfqe", 1):
@@ -239,7 +261,7 @@ def keyboard(regs):
         keep = f"(1 - var(--new{opposite}))" if opposite else "1"
         rules.append(f"""
 --new{key}:max({",".join(matches)});
---member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,round(var(--chord),1)/{bit},1),2));
+--member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,var(--ch)/{bit},1),2));
 --life{key}:calc(var(--enable)*var(--member{key})*max(round(var(--ttl{key}),1),3*var(--fresh)));
 --press{key}:min(1,var(--life{key}));""")
         members.append(f"{bit}*var(--member{key})")
@@ -254,7 +276,7 @@ def controls(level):
     regs.add("last", "var(--beat)")
     regs.add(
         "clock",
-        content="<span style='font-feature-settings:\"tick\" calc(1 + mod(round(var(--clock),1) + var(--pulse) - 1,105))'>&#xf005;</span>",
+        content="<span style='font-feature-settings:\"tick\" calc(1 + mod(var(--clk) + var(--pulse) - 1,105))'>&#xf005;</span>",
     )
     x, y = level.xy(level.spawn)
     regs.add(
@@ -292,15 +314,16 @@ def combat(level, art, regs):
     targets = []
 
     def sprite(t, key, opacity="1"):
+        z = level.grid.getpixel(level.cell(t))
+        if not z:
+            return
         if key not in art.layers:
             art.add(key, art.patch(key))
         w, h = art.patch(key).size
         x, y = level.xy(t)
-        z = level.grid.getpixel(level.cell(t))
-        if not z:
-            return
+        op = "" if opacity == "1" else f"opacity:{opacity};"
         sprites.append(
-            f'<b style="width:{w}px;height:{h}px;opacity:{opacity};transform:translate3d({x}px,{1024 - z - h}px,{y}px) rotateY(calc(-1*var(--yaw))) translateX({-w / 2}px)">@{key}@</b>'
+            f'<b style="width:{w}px;height:{h}px;{op}transform:translate3d({x}px,{1024 - z - h}px,{y}px) rotateY(calc(-1*var(--yaw))) translateX({_num(-w / 2)}px)">@{key}@</b>'
         )
 
     for t in level.things:
@@ -342,17 +365,16 @@ def combat(level, art, regs):
 --sight{n}:calc(mod(round(down,var(--mask)/{1 << n},1),2)*var(--alive{n}));
 --dx{n}:calc({x} - var(--px));
 --dy{n}:calc({y} - var(--py));
---depth{n}:calc(var(--dx{n})*sin(var(--yaw)) - var(--dy{n})*cos(var(--yaw)));
---across{n}:calc(var(--dx{n})*cos(var(--yaw)) + var(--dy{n})*sin(var(--yaw)));
+--depth{n}:calc(var(--dx{n})*var(--sy) - var(--dy{n})*var(--cy));
+--across{n}:calc(var(--dx{n})*var(--cy) + var(--dy{n})*var(--sy));
 --aim{n}:calc(var(--sight{n})*clamp(0,var(--depth{n}),1)*clamp(0,24 - abs(var(--across{n})),1));
 --range{n}:round(var(--depth{n}) + (1 - var(--aim{n}))*4096,1);
---attack{n}:calc(var(--sight{n})*clamp(0,10 - mod(round(var(--clock),1) + {n * 17},105),1));
+--c{n}:mod(var(--clk) + {n * 17},105);
+--attack{n}:calc(var(--sight{n})*clamp(0,10 - var(--c{n}),1));
 """)
         targets.append(f"var(--range{n})")
         kills.append(f"1 - var(--alive{n})")
-        attacks.append(
-            f"var(--sight{n})*max(0,1 - mod(round(var(--clock),1) + {n * 17},105))"
-        )
+        attacks.append(f"var(--sight{n})*max(0,1 - var(--c{n}))")
         counter(
             regs,
             f"hits{n}",
@@ -456,7 +478,7 @@ def automap(level, art):
     pen.rectangle((x - 2, y - 2, x + 2, y + 2), 112)
     art.add("map", img)
     art.add("logo", art.patch("M_DOOM"))
-    return f"--mx:calc(({x0} + var(--px)*{scale})*100cqw/320);--my:calc(({y0} + var(--py)*{scale})*100cqw/320)"
+    return f"--mx:calc(({_num(x0)} + var(--px)*{_num(scale, 6)})*100cqw/320);--my:calc(({_num(y0)} + var(--py)*{_num(scale, 6)})*100cqw/320)"
 
 
 def build():
@@ -464,8 +486,8 @@ def build():
     art = Art(level.wad)
     regs = controls(level)
     world = scene(level, art)
-    art.hud(first_ammo=0)
-    art.sprites()
+    art.hud(first_ammo=0, max_hp=4)
+    art.sprites(monsters=False)
     sprites, rules = combat(level, art, regs)
     map_style = automap(level, art)
     page = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
