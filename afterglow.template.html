@@ -23,19 +23,25 @@ section{animation:cut 40s calc(-40s + var(--start)) linear infinite}
 .twist{--start:16s}
 .warp{--start:24s}
 .end{--start:32s}
+.dust.distant{opacity:.45;scale:1 -1}
+.dust.distant:before,.dust.distant:after{animation-duration:160s;animation-delay:-53s;width:.1cqw;height:.1cqw}
 .sky{background:radial-gradient(ellipse at 50% 68%,#ff4d6a 0%,#bb167a 28%,#461769 47%,#180f46 63%,#060519 88%)}
-.dust:before,.dust:after{content:"";position:absolute;width:.15cqw;height:.15cqw;border-radius:50%;box-shadow:{{STARS}};animation:drift 24s linear infinite}
+.dust:before,.dust:after{content:"";position:absolute;width:.15cqw;height:.15cqw;border-radius:50%;box-shadow:{{STARS}};animation:drift 80s linear infinite}
 .dust:after{left:100%}
 @keyframes drift{to{transform:translateX(-100cqw)}}
 .sky .dust{bottom:38%;mask-image:linear-gradient(#000 45%,transparent)}
+.sky .distant{mask-image:linear-gradient(transparent,#000 55%)}
 .sun{color:#ffad4c;top:9%;font-size:32cqw;left:34%;background:linear-gradient(#fffbd4,#ffce53 18%,#ff6950 42%,#ff247c 76%);background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 2cqw #ff634991);animation:float 8s ease-in-out infinite}
 @keyframes float{50%{translate:0 -2cqw}}
-.far,.near{bottom:33%;left:-1%;font-size:51cqw;transform:scaleY(.74);transform-origin:bottom;color:#511460;text-shadow:0 -.22cqw #ff58bd}
-.far{scale:-1 1;bottom:30%;color:#872571}
-.near{bottom:29%;color:#130d38;text-shadow:0 -.18cqw #fc4cbb,0 -.5cqw 2cqw #fc258473}
+/* Three overlapping copies of the same ridge, travelling one glyph per cycle. */
+.ridge{bottom:31%;left:0;white-space:nowrap;width:max-content;letter-spacing:-.02em;transform-origin:center bottom;animation:pan linear infinite}
+@keyframes pan{to{translate:calc(-100% / 3) 0}}
+.far{font-size:52cqw;scale:-1 .75;color:#8e276e;text-shadow:0 -.14cqw #ff83c0;animation-duration:40s}
+.mid{font-size:44cqw;scale:1 .65;color:#461459;text-shadow:0 -.15cqw #f556b5;animation-duration:20s;animation-delay:-3s}
+.near{font-size:33cqw;scale:1 .55;color:#100c32;text-shadow:0 -.16cqw #c644dc,0 -.3cqw 1.2cqw #fc258473;animation-duration:8s;animation-delay:-1.5s}
 .floor{position:absolute;inset:68% 0 0;perspective-origin:50% 0;background:radial-gradient(ellipse at 50% 0%,#782682,#201042 42%,#080525 85%);border-top:.18cqw solid #ff85e0;box-shadow:0 0 2cqw #ff22c9;overflow:hidden;perspective:14cqw}
-.floor:before{content:"";position:absolute;inset:-220% -160%;background:linear-gradient(90deg,#a552ff max(1px,.11cqw),transparent max(1px,.11cqw)),linear-gradient(#bb52ff max(1px,.12cqw),transparent max(1px,.12cqw));background-size:8cqw 4cqw;transform:translateY(-3cqw) rotateX(61deg);animation:road .45s linear infinite}
-@keyframes road{to{background-position:0 4cqw}}
+.floor:before{content:"";position:absolute;inset:-220% -160%;background:linear-gradient(90deg,#a552ff max(1px,.11cqw),transparent max(1px,.11cqw)),linear-gradient(#bb52ff max(1px,.12cqw),transparent max(1px,.12cqw));background-size:8cqw 4cqw;transform:translateY(-3cqw) rotateX(61deg);animation:road 2s linear infinite}
+@keyframes road{to{background-position:-8cqw 16cqw}}
 .floor:after{content:"";position:absolute;inset:0;background:linear-gradient(#ff69d0a6,transparent 8%,transparent 58%,#08042888)}
 .logo{width:100%;position:absolute;top:47%;height:10cqw;translate:0 -50%;animation:breath 8s ease-in-out infinite}
 .logo i{font-size:46cqw;position:absolute;left:50%;top:50%;translate:-50% -50%;transform:skew(-12deg);color:#fff;
@@ -126,19 +132,19 @@ main:has(#auto:checked) .chap{animation:cue 40s calc(-40s + var(--start)) infini
 
 <main>
 <div class="player" role="img" aria-label="Afterglow, a looping 40-second TrueType intro">
-<section class="rise"><div class="sky"><div class="dust"></div>{{RIDGE}}</div>
+<section class="rise"><div class="sky">{{STARFIELD}}{{RIDGE}}</div>
 {{TITLE}}<div class="kicker">A 64K TRUETYPE INTRO</div></section>
-<section class="orbit"><div class="dust"></div><div class="scope"></div>
+<section class="orbit">{{STARFIELD}}<div class="scope"></div>
 <div class="knot"><i>A</i><i>B</i><i>C</i></div>
 <div class="tag"><small>02 / PARTICLES</small>Trefoil</div></section>
-<section class="twist"><div class="dust"></div>
+<section class="twist">{{STARFIELD}}
 <div class="loom echo">{{RIBBON}}</div>
 <div class="loom">{{RIBBON}}</div>
 <div class="tag"><small>03 / RASTER</small>Double helix</div></section>
-<section class="warp"><div class="dust"></div>
+<section class="warp">{{STARFIELD}}
 <div class="tunnel">{{PORTALS}}</div>
 <div class="tag"><small>04 / WARP</small>Slipstream</div></section>
-<section class="end"><div class="sky"><div class="dust"></div>{{RIDGE}}</div>
+<section class="end"><div class="sky">{{STARFIELD}}{{RIDGE}}</div>
 {{TITLE}}
 <div class="roll"><div class="copy"><strong>AFTERGLOW</strong>
 A 64K TRUETYPE INTRO

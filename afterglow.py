@@ -424,8 +424,13 @@ def main():
         "{{PORTALS}}", "".join(f'<i style="--i:{i}">O</i>' for i in range(20))
     )
     page = page.replace(
+        "{{STARFIELD}}", '<div class="dust distant"></div><div class="dust"></div>'
+    )
+    page = page.replace(
         "{{RIDGE}}",
-        '<i class="sun">S</i><i class="far">M</i><i class="near">M</i><div class="floor"></div>',
+        '<i class="sun">S</i>'
+        '<i class="ridge far">MMM</i><i class="ridge mid">MMM</i>'
+        '<i class="ridge near">MMM</i><div class="floor"></div>',
     )
     page = page.replace("{{TITLE}}", '<div class="logo"><i>T</i><b></b><b></b></div>')
     assert "{{" not in page
