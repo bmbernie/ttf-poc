@@ -1,6 +1,29 @@
 # TrueType demos
 
-Two experiments in making fonts draw animated scenes. Download the repository and open the HTML files locally. No JavaScript, server or font installation is required.
+Experiments in making fonts draw animated scenes. Download the repository and open the HTML files locally. No JavaScript, server or font installation is required.
+
+## Orbit Loom
+
+One [TrueType font](OrbitLoom.ttf) drives two original demoscene effects. Download [orbit.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/orbit.html) and open it locally. It embeds the font and a recording of the 3D effect.
+
+![Twisting ribbon rendered by FreeType](assets/twister.gif)
+
+**Twister** runs live in the browser. Four rows of glyphs represent the sides of a square prism. CSS steps the font size from 80 to 143 px. At each of 96 columns, TrueType instructions calculate a twist angle and centre line, project two corners vertically, then collapse any back-facing side. The CSS clock requests 30 steps per second or 60 at double speed. Actual rendering depends on browser hinting, pixel density and zoom. The GIF here shows the FreeType reference.
+
+![Rotating trefoil knot rendered by FreeType](assets/orbit.gif)
+
+**Trefoil** runs live in the Python player. The browser shows a GIF because the effect needs full horizontal and vertical hinting. Python generates a static tube once when building the font. Three glyphs store XYZ coordinates for 1,728 dots. At playback the TrueType VM reads the current size, looks up sine and cosine, rotates each dot in two axes and divides by camera depth to project its position and radius. FreeType rasterizes the three masks. Python supplies the clock, colour and display. The layers have a fixed paint order, so dots at crossings can show through.
+
+With the Python dependencies below installed, run these commands from the project directory using the virtual environment's Python.
+
+    python orbit.py                       # live knot, 60 updates/s target
+    python orbit.py --dots 3456 --fps 60  # denser temporary font
+    python orbit.py --dots 6912 --fps 30  # stress test
+    python orbit.py --benchmark           # median and 95th percentile times
+    python orbit_font.py                  # rebuild OrbitLoom.ttf
+    python orbit.py --verify --export     # check poses and rebuild the GIFs and HTML
+
+Space pauses playback and Esc closes the player. Changing the FPS target also changes the rotation speed. The benchmark runs eight warm-up frames and 128 timed poses per configuration. It measures FreeType alone and then FreeType plus RGB compositing. It excludes window updates, display refresh and browser timing.
 
 ## Winter Wonderland
 

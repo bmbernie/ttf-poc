@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit Loom · TrueType demo</title>
+<style>
+@font-face{font-family:Loom;src:url(data:font/ttf;base64,{{FONT}}) format('truetype');font-display:block}
+*{box-sizing:border-box}
+body{background:#050717;color:#fbfaff;margin:0;font:16px/1.55 system-ui,sans-serif}
+main{margin:auto;width:min(92%,768px);padding:40px 0 60px}
+header,footer,.controls{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+header,section{border-bottom:1px solid #353450}
+header{padding-bottom:22px}
+h1{font:italic 1000 clamp(38px,7vw,72px)/1 system-ui;letter-spacing:-.075em;margin:0}
+h1 i{color:#36ede2}
+h2{font:700 21px system-ui;margin:0}
+p{color:#b8b9d4;margin:.5em 0 0;text-wrap:pretty}
+section{padding:28px 0}
+small,footer{font:600 12px/1.6 monospace;letter-spacing:.1em;text-transform:uppercase;color:#36ede2}
+footer{padding-top:18px;color:#9295b5}
+img{display:block;width:100%;height:auto}
+.ribbon{position:relative;height:152px;overflow:hidden;margin:24px 0}
+.ribbon span{position:absolute;bottom:0;left:0;white-space:nowrap;font:80px/1 Loom;
+  letter-spacing:calc(8px - .25em);animation:turn 2.133333s steps(64,end) infinite}
+@keyframes turn{to{font-size:144px}}
+main:has(#fast:checked) span{animation-duration:1.066667s}
+main:has(#pause:checked) span{animation-play-state:paused}
+label{font-size:14px;cursor:pointer}
+input{accent-color:#36ede2;vertical-align:middle}
+</style>
+<main>
+<header><h1>Orbit <i>Loom</i></h1><small>TrueType demo</small></header>
+<section>
+<div class="controls"><h2>01 &nbsp;Twister</h2><small>Live font · CSS clock</small></div>
+<div class="ribbon" role="img" aria-label="Twisting four-colour ribbon">
+{{STRIPS}}
+</div>
+<div class="controls">
+<label><input id="fast" type="checkbox"> Double speed</label>
+<label><input id="pause" type="checkbox"> Pause ribbon</label>
+</div>
+<p>The font turns a square cross section at each column and hides the back faces. A flat band or boxes indicate that the renderer missed the effect. Try 100% zoom and display scaling.</p>
+</section>
+<section>
+<div class="controls"><h2>02 &nbsp;Trefoil</h2><small>FreeType · GIF</small></div>
+<img width="768" height="448" src="data:image/gif;base64,{{KNOT}}" alt="Rotating three-colour knot made of luminous dots">
+<p>Three glyphs project 1,728 points into a rotating knot. Run <code>python orbit.py</code> for live playback with the FreeType interpreter.</p>
+</section>
+<footer>Orbit Loom <small>128 knot poses / 3 colour layers</small></footer>
+</main>
+</html>
