@@ -1,6 +1,74 @@
 # TrueType demos
 
-Two experiments in making fonts draw animated scenes. Download the repository and open the HTML files locally. No JavaScript, server or font installation is required.
+Experiments in animation and games using TrueType fonts. The HTML demos open locally without JavaScript, a server or font installation. The real-time version of DoomType uses a Windows player.
+
+## Hangar · Doom in a browser font
+
+Open `doom.html` in desktop Chrome and press **F** to shoot the first guard. The entire turn-based game travels in that one offline HTML file. Click the scene if the keyboard is inactive. The gold prompt suggests the next action. Uncheck **Hints** to navigate on your own.
+
+| Keys | Action |
+| --- | --- |
+| W / S | Step forward or back |
+| A / D | Turn a quarter turn |
+| F | Fire at the guard ahead |
+| E | Open a door or activate the exit |
+| M | Toggle the automap |
+| Backspace / R | Undo one command or restart |
+
+There are eight encounters on a route through E1M1. You can turn freely during a fight. Trying to move, use a door or shoot in the wrong direction while a guard is alive costs 25 points of armour or health. After clearing the first guard, look west from the blue pool for the armour detour. Cleared checkpoints limit backtracking.
+
+### How the browser runs it
+
+The command history is the value of one HTML text input. OpenType contextual substitutions (`GSUB`) walk the text from left to right. Each letter reads the preceding state and becomes a new state glyph. A second pass hides the history. The final state expands to overlapping colour glyphs for the view, enemies, weapon, compass, prompts and HUD. CSS switches stylistic sets for idle poses and hints. Deleting a letter makes the browser shape the shorter history again.
+
+The browser uses the font's layout engine and TrueType outlines. It runs no native Doom code, TrueType hinting program, JavaScript or WebAssembly. At build time, doomgeneric renders the empty scenery in four directions from 31 fixed locations. The builder converts the scenery and WAD sprites into coloured outline layers. This version has discrete movement and simplified combat. For continuous movement, full game rules or different WADs, use the Windows player below.
+
+### Build and check the standalone page
+
+On Windows x64, use the same Python and C++ setup as the native player. Put the shareware `doom1.wad` beside [doom_web.py](doom_web.py). The build uses [DoomType.ttf](DoomType.ttf) for its pinned engine sources. The generated `DoomType-Hangar.ttf` and `doom.html` contain art from the local WAD.
+
+    .\.venv\Scripts\python.exe doom_web.py
+    uv pip install uharfbuzz==0.57.0
+    .\.venv\Scripts\python.exe verify_doom_web.py
+
+Only the verifier needs uharfbuzz. It checks the embedded WOFF against the TTF and uses HarfBuzz to exercise each reachable state and each command, including the no-op for unassigned letters.
+
+## DoomType
+
+Play classic Doom with [DoomType.ttf](DoomType.ttf) and a compatible IWAD. The Windows x64 player uses the [Python dependencies](#run-directly-in-python) and Visual Studio's **Desktop development with C++** tools. The first launch compiles the C source stored inside the font and caches the player. No network access, .NET or font installation is needed to play.
+
+Double-click [Play-Doom.cmd](Play-Doom.cmd) with `doom1.wad` or a packed `DoomType-Local.ttf` in the project directory. The packed font takes priority. You can also drop a base WAD onto the launcher. Use the arrow keys to navigate the menus and Enter to select. Move with WASD, turn with the left and right arrows, hold Shift to run, fire with Ctrl and use doors or switches with Space. Press Tab for the map and Esc for the menu. The player is silent.
+
+From a PowerShell prompt in the checkout, you can also run
+
+    .\.venv\Scripts\python.exe doom.py doom1.wad --warp 1 1
+    .\.venv\Scripts\python.exe doom.py doom2.wad --file example.wad --warp 1
+    .\.venv\Scripts\python.exe doom.py doom1.wad --pack DoomType-Local.ttf
+    .\.venv\Scripts\python.exe doom.py DoomType-Local.ttf
+
+Use a classic Doom or Doom II IWAD. Add compatible PWADs in load order with `--file`. The shareware game disallows add-ons. Other games' WADs and mods that need newer source ports are outside this version's scope. Saves are under `.doomtype` by IWAD name. Keep packed fonts private if you lack redistribution rights to the data. Git ignores `*.wad` and `DoomType-*.ttf`.
+
+### What runs in TrueType
+
+The player loads five glyphs at 64 ppem using FreeType's native TrueType interpreter. Nine variation axes pass integers to `GETVARIATION`. The bytecode reads tables from the original outline with `GC` and returns answers in moved points with `SCFS`. These programs run during gameplay.
+
+| Glyph | Work done by the font |
+| --- | --- |
+| D | Scale and wrap texture coordinates down wall, sprite and sky columns. |
+| S | Step across floor and ceiling spans using Doom's packed fixed-point coordinates. |
+| M | Look up sine and cosine and calculate signed player thrust. |
+| R | Advance the gameplay and visual random sequences using Doom's 256-entry table. |
+| T | Count down actor and weapon timers and follow edges in the 967-state graph. |
+
+The `DSRC` table is a ZIP of the modified [doomgeneric source](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) and [GPL license](doom/COPYING). Native C handles the rest, including the game loop, map traversal, collision, action callbacks, pixel lookup, menus, input and display. Packed fonts also contain the unmodified base game data in an `IWAD` table. FreeType reads it directly without extracting a WAD to disk. A normal font viewer cannot run the game.
+
+### Rebuild and verify
+
+    .\.venv\Scripts\python.exe doom_font.py
+    .\.venv\Scripts\python.exe verify_doom.py
+    .\.venv\Scripts\python.exe doom.py doom1.wad --verify --snapshot hangar.png
+
+The first rebuild fetches the pinned doomgeneric source with Git. It generates the reusable font and its checksum. Repack local fonts after changing the engine or glyphs. The independent glyph tests need no WAD. The headless player test loads a level, moves, turns and fires, checks the glyph results against the C calculations and compares two rendered frames. Use `--warp` to select a different level.
 
 ## Winter Wonderland
 
