@@ -19,7 +19,7 @@
     PageUp:"PageDown", PageDown:"PageUp"
   };
   const fields = ("clock oldX oldY oldZ eyeZ newX newY cell ok blocked tooHigh ang cmd rawCmd prior chord held release releases " +
-    "upPhase ups edge retired arrivals inset lastKey repeat cadence candidate pending lastDrop " +
+    "upPhase ups edge releaseGrace unconfirmed retired arrivals inset lastKey repeat cadence candidate pending lastDrop " +
     "reassert confirm remove waiting upHeld downHeld space mouse focused map playing " +
     "blurPhase scrollEnd forward backward").split(" ");
   for (const key of actions) fields.push("order" + key, "press" + key);

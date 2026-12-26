@@ -54,7 +54,8 @@ main{
 --clk:round(var(--clock),1);
 --dead:clamp(0,round(var(--wounds),1) - 3,1);
 --playing:calc((1 - var(--dead))*(1 - round(var(--won),1)));
---enable:calc((1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),var(--latest)));
+--expired:calc(round(var(--unconfirmed),1)*(1 - max(var(--down),round(var(--releaseGrace),1),var(--fresh))));
+--enable:calc((1 - var(--expired))*(1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),var(--latest)));
 --firing:calc(var(--playing)*(1 - var(--map))*max(var(--mouse),var(--pressf))*clamp(0,50 - round(var(--used),1),1));
 --shoot:calc(var(--pulse)*var(--firing)*max(0,1 - round(var(--cool),1)));
 --flash:calc(var(--playing)*(1 - var(--map))*min(1,var(--firing) + round(var(--cool),1))*clamp(0,5 - round(var(--cool),1),1));

@@ -201,6 +201,14 @@ def encode(font):
 # The later set wins when a quick tap begins and ends in one animation
 # sample. Blur clears the hold even if the page misses a key release.
 KEY_SENSOR = event_values([("keys.keypress", 1), ("keys.keyup;keys.blur", 0)])
+# Chrome can merge several releases into one SMIL instant. A survivor
+# inferred from that instant has no positive hold signal until another
+# press or repeat. Bound only that inference, never an uninterrupted hold.
+RELEASE_GRACE = (
+    f'<svg width="{EM}" height="1" aria-hidden="true">'
+    f'<set attributeName="width" to="{EM - 1}" begin="keys.keyup" '
+    'dur="1s" end="keys.blur"/></svg>'
+)
 RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur", duration=0.30)
 COUNT_SENSOR = event_counter("releaseStage", "keys.keyup", "keys.keydown;keys.blur", 7)
 PHASE_SENSOR = event_phase("releasePhase", "keys.keyup", range(8))
@@ -241,6 +249,7 @@ SENSORS = {
         ]
     ),
     "held": KEY_SENSOR,
+    "releaseGrace": RELEASE_GRACE,
     "release": RELEASE_SENSOR,
     "releases": COUNT_SENSOR,
     "upPhase": PHASE_SENSOR,
@@ -291,7 +300,7 @@ def keyboard(regs):
         )
     # The keyboard provides press identities but anonymous releases. Give
     # each held key a priority. Pressing a second key pushes it, releasing
-    # it reveals the previous action indefinitely. Auto-repeat never pushes.
+    # it reveals the previous action during releaseGrace. Auto-repeat never pushes.
     # Opposite directions replace each other and their old release is spent.
     members = []
     swaps = []
@@ -342,11 +351,16 @@ def keyboard(regs):
     # extra action and restore the repeating key, preserving older holds.
     rules.append(f"""
 --top:max({",".join(f"round(var(--order{k}),1)" for k in ACTIONS)});
+--stackSize:calc({" + ".join(f"var(--old{k})" for k in ACTIONS)});
 --swap:calc({" + ".join(swaps)});
 --alreadyHeld:max({",".join(f"var(--new{k})*var(--old{k})" for k in ACTIONS)});
 --tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - min(1,var(--swap)))*(1 - var(--alreadyHeld))*(1 - min(1,round(var(--retired),1))));
 --drop:max(0,var(--ups) - var(--tap) - var(--swap) - round(var(--retired),1));
---reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
+/* A repeat can share a timestamp with the release. The held sensor
+   favours up on ties, but the new cadence pulse survives the reset.
+   Never revive a lone key on its own final repeat. */
+--continuing:max(var(--down),min(1,round(var(--cadence),1),max(0,var(--stackSize) - var(--drop))));
+--reassert:calc(var(--continuing)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
 --fast:clamp(0,round(max(var(--cadence),var(--lastCadence)),1) - 1,1);
 --batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
 --confirm:calc(var(--repeat)*var(--fast)*var(--down)*max(round(var(--candidate),1),round(var(--pending),1)*var(--batchRepeat)));
@@ -357,12 +371,22 @@ def keyboard(regs):
     # another press. Two closely spaced identical presses after that up
     # are evidence of auto-repeat. The first one may have already put
     # the repeating key back on the stack, so remove it before correcting.
-    # When a final repeat and an up arrive together, the up wins. A delayed
-    # font packet from before the release must not cancel the correction.
+    # A delayed font packet from before the release must not cancel the
+    # correction. Even a repeat inferred from a tie stays provisional
+    # until a distinct press arrives.
+    regs.store(
+        "unconfirmed",
+        [
+            ("max(1 - var(--enable),var(--fresh)*var(--down))", 0),
+            # Space clicks and Page scroll ends have their own release
+            # signals and must not shorten a normal letter hold.
+            ("var(--edge)", "min(1,var(--top))"),
+        ],
+    )
     regs.store(
         "pending",
         [
-            ("max(1 - var(--enable),var(--fresh)*var(--down))", 0),
+            ("max(1 - var(--enable),var(--fresh)*var(--down),var(--reassert))", 0),
             ("var(--edge)", "min(1,var(--drop))"),
         ],
     )
@@ -821,6 +845,8 @@ def build():
         "ups",
         "repeat",
         "top",
+        "stackSize",
+        "continuing",
         "swap",
         "drop",
         "reassert",

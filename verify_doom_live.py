@@ -392,6 +392,45 @@ def verify_signals(page, start, client):
             stack = stack[:-1]
             expect(stack)
 
+    # Chrome sometimes delivers all three keyups as a single SMIL event.
+    # Recreate that observable prefix deterministically by withholding the
+    # other two events. First retain the older actions, then clear them if
+    # there is no further evidence for either of them.
+    read = start()
+    hold("saq")
+    page.keyboard.up("q")
+    expect("sa", unconfirmed=1, releaseGrace=1)
+    page.wait_for_timeout(1050)
+    expect("", pending=0, retired=0, unconfirmed=0, presss=0, pressa=0)
+    page.keyboard.up("a")
+    page.keyboard.up("s")
+    expect("")
+    hold("w")
+    page.wait_for_timeout(1200)
+    expect("w", unconfirmed=0)
+    page.keyboard.down("d")
+    expect("wd")
+    page.keyboard.up("d")
+    expect("w")
+    page.keyboard.down("w")
+    page.wait_for_timeout(1200)
+    expect("w", unconfirmed=0)
+    unwind("w")
+    print("Passed merged release recovery and long confirmed holds.", flush=True)
+
+    # Exercise real rapid releases too, regardless of how Chrome groups them.
+    for stack, releases in (("saq", "aqs"), ("sae", "ase"), ("wde", "edw")):
+        read = start()
+        hold(stack)
+        for key in releases:
+            page.keyboard.up(key)
+        page.wait_for_timeout(1150)
+        stopped = expect("", retired=0)
+        idle = expect("")
+        for prop in ("oldX", "oldY", "ang"):
+            assert stopped[prop] == idle[prop], (stack, prop)
+    print("Passed rapid three-key releases without a reset.", flush=True)
+
     # A captured W+D trace ended a burst of repeats 5 ms before W came
     # up. D resumed repeating after 310 ms. Check both the corrected
     # action and the next opposite tap, which used to inherit a stale W.
@@ -451,6 +490,9 @@ def verify_signals(page, start, client):
 
     read = start()
     hold("w")
+    page.keyboard.press("Space")
+    page.wait_for_timeout(1150)
+    expect("w", unconfirmed=0)
     page.keyboard.down("Space")
     expect("w", space=1, mouse=0)
     page.keyboard.down("d")
