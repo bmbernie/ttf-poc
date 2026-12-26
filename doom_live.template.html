@@ -7,13 +7,24 @@
 @font-face{font-family:Engine;src:url(data:font/woff;base64,{{MACHINE}})}
 
 *{box-sizing:border-box}
-body{margin:0;background:#111;color:white;overflow:hidden;font:16px monospace}
+@property --beat{syntax:"<number>";inherits:true;initial-value:0}
+@keyframes beats{to{--beat:35}}
+body{animation:beats 1s steps(35,end) infinite;margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 20%,#28211e,#0e0d0e 74%);color:#d6c8b5;overflow:hidden;font:clamp(11px,1.25vw,14px) Consolas,monospace}
 {{REGS}}
 main{
---key:round(var(--cmd)/100,1);
---run:calc(min(1,abs(var(--key) - 4)) - min(1,abs(var(--key) - 2)));
---turn:calc(min(1,abs(var(--key) - 3)) - min(1,abs(var(--key) - 5)));
---side:calc(min(1,abs(var(--key) - 7)) - min(1,abs(var(--key) - 8)));
+{{COMBAT}}
+--pulse:calc((1 - var(--map))*clamp(0,abs(round(var(--beat),1) - round(var(--last),1)),1));
+--map:max(0,1 - abs(round(var(--cmd)/100,1) - 9));
+--dead:clamp(0,round(var(--wounds),1) - 3,1);
+--playing:calc((1 - var(--dead))*(1 - round(var(--won),1)));
+--key:calc(round(var(--cmd)/100,1)*var(--playing));
+--firing:calc(max(0,1 - abs(var(--key) - 6))*clamp(0,50 - round(var(--used),1),1));
+--shoot:calc(var(--pulse)*var(--firing)*max(0,1 - round(var(--cool),1)));
+--flash:calc(var(--firing)*clamp(0,5 - round(var(--cool),1),1));
+--mask:round(var(--ok)*var(--seen) + (1 - var(--ok))*var(--prevSeen),1);
+--run:calc(var(--pulse)*(min(1,abs(var(--key) - 4)) - min(1,abs(var(--key) - 2))));
+--turn:calc(var(--pulse)*(min(1,abs(var(--key) - 3)) - min(1,abs(var(--key) - 5))));
+--side:calc(var(--pulse)*(min(1,abs(var(--key) - 7)) - min(1,abs(var(--key) - 8))));
 --yaw:calc(round(var(--ang),1)*3deg);
 --ok:clamp(0,round(var(--cell),1),1);
 --px:round(calc(var(--ok)*var(--newX) + (1 - var(--ok))*var(--oldX)),1);
@@ -23,9 +34,9 @@ main{
 --ny:round(calc(var(--py) + 6*(var(--side)*sin(var(--yaw)) - var(--run)*cos(var(--yaw)))),1);
 --gx:round(down,var(--nx)/{{STEP}},1);
 --gy:round(down,var(--ny)/{{STEP}},1);
-width:min(96vw,132vh,1080px);margin:auto
+width:min(94vw,124vh,1184px);margin:auto
 }
-section{aspect-ratio:8/5;container-type:inline-size;position:relative;display:block;background:linear-gradient(#37323b,#b5907b 43%,#372d2a 44%,#181719)}
+section{box-shadow:0 0 0 2px #55463f,0 18px 45px #0009;aspect-ratio:8/5;container-type:inline-size;position:relative;display:block;background:linear-gradient(#37323b,#b5907b 43%,#372d2a 44%,#181719)}
 .clip,.cam,.hud{position:absolute;inset:0}
 .clip{bottom:16%;overflow:hidden}
 .cam{perspective:50cqw;transform-style:preserve-3d}
@@ -37,10 +48,31 @@ section{aspect-ratio:8/5;container-type:inline-size;position:relative;display:bl
 .flat{background-image:linear-gradient(#0002 1px,transparent 1px),linear-gradient(90deg,#0002 1px,transparent 1px);background-size:64px 64px}
 .hud{font:62.5cqw/1 Engine;white-space:nowrap}
 label{cursor:crosshair}
-footer:after{counter-reset:xx var(--px) yy var(--py) zz var(--pz) kk var(--key) tt round(var(--clock),1) aa round(var(--ang),1) cc round(var(--cell),1);content:counter(xx)' 'counter(yy)' 'counter(zz)' 'counter(kk)' 'counter(tt)' 'counter(aa)' 'counter(cc)}
+header,footer{display:flex;gap:1em;align-items:center;justify-content:space-between}
+header{height:clamp(42px,9vh,74px);letter-spacing:.12em}
+header b{font:136px/1 Engine;height:38px;width:90px;overflow:hidden}
+header strong{margin-right:auto}
+header span{color:#edab50}
+header span:before{content:"● ";color:#ce4736}
+header output:after{counter-reset:k var(--kills);content:counter(k) " / {{TOTAL}}"}
+footer{padding-top:1.3em;flex-wrap:wrap;gap:.9em}
+kbd{color:#f7d199;font:inherit;font-weight:bold}
+.map{position:absolute;inset:0;opacity:var(--map);{{MAP}}}
+.map i{position:absolute;top:var(--my);left:var(--mx);width:2cqw;height:2.8cqw;background:#fff4ae;clip-path:polygon(50% 0,100% 100%,50% 75%,0 100%);transform:translate(-50%,-50%) rotate(var(--yaw))}
+.map small{position:absolute;bottom:18%;left:2%;font:1.5cqw Consolas,monospace;color:#95dc63}
+.end{position:absolute;inset:0 0 16%;display:grid;place-content:center;text-align:center;background:#140504b8;color:#ffd080;letter-spacing:.14em;font:bold 4cqw Consolas,monospace}
+.end small{font:1.6cqw Consolas,monospace;margin-top:1em;color:white}
+.reticle{position:absolute;left:50%;top:42%;width:.52cqw;height:.52cqw;border-radius:50%;background:#ffffd0;box-shadow:0 0 0 1px #411;transform:translate(-50%,-50%)}
 </style>
 <main>{{BUS}}
-<h3>HANGAR / LIVE</h3>
-<label for="keys"><section><div class="clip"><div class="cam"><div class="world">{{WORLD}}</div></div></div><div class="hud">@gun@@hud@@ammo50@@life4@</div></section></label>
-<footer>W S move · A D turn · Q E strafe · X stop &nbsp; </footer>
+<header><b aria-label="Doom">@logo@</b><strong>E1M1 / HANGAR</strong><span>LIVE</span><output>KILLS </output></header>
+<label for="keys"><section><div class="clip"><div class="cam"><div class="world">{{WORLD}}</div></div></div><div class="hud"><span style="opacity:calc(1 - var(--flash))">@gun@</span><span style="opacity:var(--flash)">@shot@</span>@hud@<span style='font-feature-settings:"bull" calc(1 + round(var(--used),1))'>&#xf002;</span><span style='font-feature-settings:"hlth" calc(1 + min(4,round(var(--wounds),1)))'>&#xf003;</span><div class="map">@map@<i></i><small>■ EXIT</small></div></div>
+<div class="reticle" style="opacity:calc(1 - var(--map))"></div>
+<div class="end" style="opacity:var(--dead)">YOU DIED<small>Reload to restart</small></div>
+<div class="end" style="opacity:var(--won)">HANGAR FINISHED<small>Reload to play again</small></div>
+</section></label>
+<footer>
+<span><kbd>W S</kbd> Move</span><span><kbd>A D</kbd> Turn</span><span><kbd>Q E</kbd> Strafe</span>
+<span><kbd>F</kbd> Fire</span><span><kbd>X</kbd> Stop</span><span><kbd>M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
+</footer>
 </main></html>

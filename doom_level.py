@@ -107,6 +107,13 @@ class Level:
         self.height = math.ceil((v - y) / self.step)
         walk(len(nodes) - 1, [(x, y), (u, y), (u, v), (x, v)])
         self.build_cells()
+        self.guards = [
+            t
+            for t in self.things
+            if t[3] in (3001, 3004, 9) and t[4] & 2 and not t[4] & 16
+        ]
+        if len(self.guards) > 10:
+            raise ValueError("Too many sentries for the sight register")
 
     def xy(self, p):
         return p[0] - self.origin[0], self.origin[1] - p[1]
@@ -188,3 +195,29 @@ class Level:
                     x, y, index = struct.unpack_from("<hhH", data, offset + 22 + j * 10)
                     art.put(img, patches[index], x, y)
                 yield name(key), img
+
+    def sight(self):
+        """One bit per sentry. Project opaque line shadows onto the XY grid."""
+        masks = Image.new("I", self.grid.size, 0)
+        for n, t in enumerate(self.guards):
+            x, y = self.cell(t)
+            light = Image.new("L", self.grid.size)
+            pen = ImageDraw.Draw(light)
+            radius = 680 / self.step
+            pen.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+            for a, b, flags, special, tag, r, l in self.lines:
+                if l != 65535:
+                    i, j = self.sides[r][-1], self.sides[l][-1]
+                    if min(self.ceils[i], self.ceils[j]) > max(
+                        self.sectors[i][0], self.sectors[j][0]
+                    ):
+                        continue
+                p, q = self.cell(self.verts[a]), self.cell(self.verts[b])
+
+                def project(point, origin=(x, y)):
+                    return tuple(v + 1024 * (v - u) for v, u in zip(point, origin))
+
+                pen.polygon((p, q, project(q), project(p)), fill=0)
+            masks.paste(masks.point(lambda v, bit=1 << n: v + bit), mask=light)
+        masks.paste(0, mask=self.grid.point(lambda v: 255 - v).convert("L"))
+        return masks

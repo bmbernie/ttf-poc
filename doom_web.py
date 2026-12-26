@@ -482,7 +482,7 @@ class Art:
                 offset=256,
             )
 
-    def hud(self):
+    def hud(self, first_ammo=None):
         bar = sheet()
         self.put(bar, "STBAR", 0, 168)
         self.put(bar, "STARMS", 104, 168)
@@ -513,7 +513,9 @@ class Art:
             face = f"STFST{max(0, 4 - hp)}1" if hp else "STFDEAD0"
             self.put(layer, face, 148, 170)
             self.add(f"life{hp}", layer)
-        for ammo in range(50 - sum(m[2] for m in FIGHTS.values()), 51):
+        if first_ammo is None:
+            first_ammo = 50 - sum(m[2] for m in FIGHTS.values())
+        for ammo in range(first_ammo, 51):
             layer = sheet()
             number(layer, ammo, 44, 171)
             number(layer, ammo, 288, 173, True)

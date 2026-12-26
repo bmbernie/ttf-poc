@@ -2,13 +2,41 @@
 
 Experiments in animation and games using TrueType fonts. The HTML demos open locally without JavaScript, a server or font installation. The full DoomType engine uses a Windows player.
 
-## Hangar Live � real-time browser experiment
+## Hangar Live · real-time browser experiment
 
-With the [Python dependencies](#run-directly-in-python) installed and the shareware `doom1.wad` at the project root, run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local.
+Put the shareware `doom1.wad` beside [doom_live.py](doom_live.py), install the [Python dependencies](#run-directly-in-python) and run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local. The live build needs no C compiler.
 
-Tap **W/S** to walk, **A/D** to turn, **Q/E** to strafe, and **X** to stop. Each key sets a continuous command. Click the view to restore focus. Reload to restart.
+Tap a key to set a continuous command. **X** stops the action you selected. Click the view to restore keyboard focus. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
 
-This prototype reads the E1M1 BSP and builds a CSS 3D scene. The font's OpenType substitutions implement a clock, command decoding and a grid of collision and floor heights. CSS view timelines feed glyph advances back into the next layout pass. CSS computes motion and perspective. Speed depends on the browser's layout rate. Doors start open. This is a partial browser implementation, separate from the C engine below.
+| Keys | Action |
+| --- | --- |
+| W / S | Walk forward or back |
+| A / D | Turn left or right |
+| Q / E | Strafe left or right |
+| F | Fire repeatedly at the nearest enemy in your sights |
+| X | Stop moving or shooting |
+| M | Pause and show the automap. Press X or a movement key to resume |
+| F5 | Restart |
+
+### How the live loop works
+
+[doom_level.py](doom_level.py) reads the map's BSP, linedefs, textures and things. [doom_live.py](doom_live.py) turns the walls, sprites and HUD into colour glyphs. It builds OpenType substitutions for the clock, commands, turning, counters and a 580 by 360 grid of floor heights and enemy visibility. A blocked cell returns zero. The `sght` feature selects the visibility mask for that same cell.
+
+[The HTML template](doom_live.template.html) uses a glyph at 1,600 px per em to place a one-pixel marker in a hidden scroll container. A view timeline reads the marker position as a number. On the next layout pass that number selects a new OpenType alternate. CSS computes movement, targeting, perspective and state updates around these font lookups. A stepped CSS animation caps the loop at 35 ticks per second. Slow layout can reduce the rate.
+
+This is a partial E1M1 implementation. The six enemies are stationary, doors start open, sight is two-dimensional, and weapon, damage and pickup rules are simplified. It has no sound. The browser runs no JavaScript, WebAssembly, native Doom code or TrueType hinting program for the game logic. Use the Windows player below for doomgeneric and other supported WADs.
+
+### Check the live build
+
+    uv pip install uharfbuzz==0.57.0
+    python verify_doom_live.py
+
+The verifier compares the embedded font to the TTF and checks all 208,800 cell pairs with HarfBuzz. For an offline browser test with JavaScript disabled, install Playwright and have desktop Chrome available.
+
+    uv pip install playwright==1.66.1
+    python verify_doom_live.py --browser
+
+The browser checks seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
 
 ## Hangar · Doom in a browser font
 

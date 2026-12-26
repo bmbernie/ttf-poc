@@ -9,7 +9,7 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.ttLib.tables._g_l_y_f import Glyph
 from fontTools.ttLib.tables.otBase import USE_HARFBUZZ_REPACKER
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from build import build_timestamp
 from doom_level import Level, name
@@ -23,7 +23,7 @@ def machine(level, art, codes):
     widths = {".notdef": 0, "blank": 0, "grid": EM, "timer": EM}
     cmap = {ord("@"): "grid", ord("#"): "timer"}
     keys = []
-    for i, k in enumerate("xwasdfqe"):
+    for i, k in enumerate("xwasdfqem"):
         key = "key" + k
         widths[key] = EM - (i + 1) * 100
         cmap[ord(k)] = cmap[ord(k.upper())] = key
@@ -37,7 +37,7 @@ def machine(level, art, codes):
         return key
 
     features = [
-        "@keys = [" + " ".join(keys) + "];",
+        "@keys = [grid timer " + " ".join(keys) + "];",
         "feature calt { sub @keys' @keys by blank; } calt;",
     ]
 
@@ -49,14 +49,40 @@ def machine(level, art, codes):
         features.append(f"}} {tag};")
 
     feature("tick", {"timer": [value((i + 1) % 105) for i in range(105)]})
+    # Direction, shot count and damage transitions are indexed by old state.
+    cmap.update(
+        {0xF000: "bearing", 0xF001: "counter", 0xF002: "rounds", 0xF003: "health"}
+    )
+    feature("dirn", {"bearing": ["left", "still", "right"]})
+    feature(
+        "turn",
+        {
+            k: [value((i + d) % 120) for i in range(120)]
+            for d, k in enumerate(("left", "still", "right"), -1)
+        },
+    )
+    feature(
+        "incr",
+        {
+            "counter": [
+                value(max(0, min(50, i + step)))
+                for step in (0, 1, -1, -10)
+                for i in range(51)
+            ]
+        },
+    )
+    feature("bull", {"rounds": [f"ammo{50 - i}" for i in range(51)]})
+    feature("hlth", {"health": [f"life{4 - i}" for i in range(5)]})
     # Decode y then x, in 6-bit banks. Share identical column strips.
+    sight = level.sight()
+    results = {}
     chunks = {}
     rows = {}
     for y in range(level.height):
         row = []
         for x in range(0, level.width, BANK):
             strip = tuple(
-                level.grid.getpixel((j, y))
+                (level.grid.getpixel((j, y)), sight.getpixel((j, y)))
                 for j in range(x, min(x + BANK, level.width))
             )
             row.append(chunks.setdefault(strip, f"strip{len(chunks)}"))
@@ -65,7 +91,17 @@ def machine(level, art, codes):
     feature("ybnk", {"grid": list(blocks)})
     feature("ypos", blocks)
     feature("xbnk", rows)
-    feature("xpos", {key: [value(n) for n in strip] for strip, key in chunks.items()})
+    feature(
+        "xpos",
+        {
+            key: [results.setdefault(n, f"cell{len(results)}") for n in strip]
+            for strip, key in chunks.items()
+        },
+    )
+    for (height, mask), key in results.items():
+        widths[key] = EM - height
+    feature("sght", {key: [value(mask)] for (height, mask), key in results.items()})
+    widths["rounds"] = widths["health"] = 0
     widths.update(dict.fromkeys(art.glyphs, 0))
     cmap.update(codes)
     glyphs = {k: Glyph() for k in widths}
@@ -99,7 +135,6 @@ def machine(level, art, codes):
 
 
 def encode(font):
-    font["head"].created = font["head"].modified = build_timestamp()
     font.flavor = "woff"
     out = io.BytesIO()
     font.save(out)
@@ -145,22 +180,129 @@ def controls(level):
         "cmd",
         content='<input id="keys" autofocus placeholder="x" spellcheck="false" autocomplete="off" aria-label="Motion command">',
     )
+    regs.add("last", "var(--beat)")
     regs.add(
         "clock",
-        content="<span style='font-feature-settings:\"tick\" calc(1 + round(var(--clock),1))'>#</span>",
+        content="<span style='font-feature-settings:\"tick\" calc(1 + mod(round(var(--clock),1) + var(--pulse) - 1,105))'>#</span>",
     )
     x, y = level.xy(level.spawn)
-    regs.add("ang", "mod(round(var(--ang),1) + var(--turn),120)")
+    regs.add(
+        "ang",
+        content="""<span style='font-feature-settings:"dirn" calc(2 + var(--turn)),"turn" calc(1 + round(var(--ang),1))'>&#xf000;</span>""",
+    )
     regs.add("oldX", "var(--px)", scale=4, initial=x)
     regs.add("oldY", "var(--py)", scale=4, initial=y)
     regs.add("oldZ", "var(--pz)", initial=1024)
     regs.add("newX", "var(--nx)", scale=4, initial=x)
     regs.add("newY", "var(--ny)", scale=4, initial=y)
-    regs.add(
-        "cell",
-        content="""<span style='font-feature-settings:"ybnk" calc(1 + round(down,var(--gy)/64,1)),"ypos" calc(1 + mod(var(--gy),64)),"xbnk" calc(1 + round(down,var(--gx)/64,1)),"xpos" calc(1 + mod(var(--gx),64))'>@</span>""",
-    )
+    for key, flag in (("cell", 0), ("seen", 1)):
+        regs.add(
+            key,
+            content=f"""<span style='font-feature-settings:"ybnk" calc(1 + round(down,var(--gy)/64,1)),"ypos" calc(1 + mod(var(--gy),64)),"xbnk" calc(1 + round(down,var(--gx)/64,1)),"xpos" calc(1 + mod(var(--gx),64)),"sght" {flag}'>@</span>""",
+        )
+    regs.add("prevSeen", "var(--mask)")
+    regs.add("cool", "mod((round(var(--cool),1) + var(--pulse))*var(--firing),15)")
+    regs.add("won", "max(round(var(--won),1),var(--exit))")
     return regs
+
+
+def counter(regs, key, event):
+    regs.add(
+        key,
+        content=f"""<span style='font-feature-settings:"incr" calc(1 + round(var(--{key}),1) + 51*({event}))'>&#xf001;</span>""",
+    )
+
+
+def combat(level, art, regs):
+    sprites = []
+    rules = []
+    attacks = []
+    kills = []
+    targets = []
+
+    def sprite(t, key, opacity="1"):
+        if key not in art.layers:
+            art.add(key, art.patch(key))
+        w, h = art.patch(key).size
+        x, y = level.xy(t)
+        z = level.grid.getpixel(level.cell(t))
+        if not z:
+            return
+        sprites.append(
+            f'<b style="width:{w}px;height:{h}px;opacity:{opacity};transform:translate3d({x}px,{1024 - z - h}px,{y}px) rotateY(calc(-1*var(--yaw))) translateX({-w / 2}px)">@{key}@</b>'
+        )
+
+    for t in level.things:
+        key = {
+            2035: "BAR1A0",
+            2028: "COLUA0",
+            48: "ELECA0",
+            24: "POL5A0",
+            15: "PLAYN0",
+            10: "PLAYW0",
+            12: "PLAYN0",
+        }.get(t[3])
+        if key in level.wad and t[4] & 2 and not t[4] & 16:
+            sprite(t, key)
+    pickups = {2011: "STIMA0", 2012: "MEDIA0", 2007: "CLIPA0", 2048: "AMMOA0"}
+    events = {"used": ["0"], "wounds": ["0"]}
+    for n, t in enumerate(level.things):
+        if (
+            t[3] not in pickups
+            or not t[4] & 2
+            or t[4] & 16
+            or not level.grid.getpixel(level.cell(t))
+        ):
+            continue
+        key = "used" if t[3] in (2007, 2048) else "wounds"
+        x, y = level.xy(t)
+        rules.append(f"""
+--take{n}:calc(var(--playing)*(1 - round(var(--taken{n}),1))*min(1,round(var(--{key}),1))*clamp(0,36 - hypot({x} - var(--px),{y} - var(--py)),1));
+""")
+        regs.add(f"taken{n}", f"max(round(var(--taken{n}),1),var(--take{n}))")
+        events[key].append(f"var(--take{n})")
+        sprite(t, pickups[t[3]], f"calc(1 - round(var(--taken{n}),1))")
+    for n, t in enumerate(level.guards):
+        x, y = level.xy(t)
+        kind = {3001: "TROO", 3004: "POSS", 9: "SPOS"}[t[3]]
+        hits = 3 if kind == "TROO" else 2
+        rules.append(f"""
+--alive{n}:clamp(0,{hits} - round(var(--hits{n}),1),1);
+--sight{n}:calc(mod(round(down,var(--mask)/{1 << n},1),2)*var(--alive{n}));
+--dx{n}:calc({x} - var(--px));
+--dy{n}:calc({y} - var(--py));
+--depth{n}:calc(var(--dx{n})*sin(var(--yaw)) - var(--dy{n})*cos(var(--yaw)));
+--across{n}:calc(var(--dx{n})*cos(var(--yaw)) + var(--dy{n})*sin(var(--yaw)));
+--aim{n}:calc(var(--sight{n})*clamp(0,var(--depth{n}),1)*clamp(0,24 - abs(var(--across{n})),1));
+--range{n}:round(var(--depth{n}) + (1 - var(--aim{n}))*4096,1);
+--attack{n}:calc(var(--sight{n})*clamp(0,10 - mod(round(var(--clock),1) + {n * 17},105),1));
+""")
+        targets.append(f"var(--range{n})")
+        kills.append(f"1 - var(--alive{n})")
+        attacks.append(
+            f"var(--sight{n})*max(0,1 - mod(round(var(--clock),1) + {n * 17},105))"
+        )
+        counter(
+            regs,
+            f"hits{n}",
+            f"var(--shoot)*var(--aim{n})*max(0,1 - abs(var(--range{n}) - var(--nearest)))",
+        )
+        sprite(t, kind + "A1", f"calc(var(--alive{n}) - var(--attack{n}))")
+        sprite(t, kind + "E1", f"var(--attack{n})")
+        sprite(
+            t, kind + ("M0" if kind == "TROO" else "L0"), f"calc(1 - var(--alive{n}))"
+        )
+    x, y = level.xy(level.switches[0])
+    rules.append(f"""
+--exit:calc(clamp(0,62 - hypot({x} - var(--px),{y} - var(--py)),1)*var(--playing));
+--nearest:min({",".join(targets)});
+--kills:calc({" + ".join(kills)});
+--hurt:calc(var(--pulse)*var(--playing)*min(1,{" + ".join(attacks)}));
+""")
+    # A pickup takes precedence over damage or a shot on the same tick.
+    for key, event, op in (("wounds", "hurt", 2), ("used", "shoot", 3)):
+        counter(regs, key, f"max(var(--{event}),{op}*max({','.join(events[key])}))")
+    return "".join(sprites), "".join(rules)
 
 
 def scene(level, art):
@@ -208,13 +350,39 @@ def scene(level, art):
     return "\n".join(walls)
 
 
+def automap(level, art):
+    width, height = level.width * level.step, level.height * level.step
+    scale = min(300 / width, 154 / height)
+    x0, y0 = 160 - width * scale / 2, 84 - height * scale / 2
+
+    def plot(p):
+        x, y = level.xy(p)
+        return round(x0 + x * scale), round(y0 + y * scale)
+
+    img = Image.new("I", (320, 168), 0)
+    pen = ImageDraw.Draw(img)
+    for a, b, flags, t, tag, r, l in level.lines:
+        if l != 65535 and level.sides[r][-1] == level.sides[l][-1]:
+            continue
+        pen.line(
+            [plot(level.verts[a]), plot(level.verts[b])], 176 if l == 65535 else 96
+        )
+    x, y = plot(level.switches[0])
+    pen.rectangle((x - 2, y - 2, x + 2, y + 2), 112)
+    art.add("map", img)
+    art.add("logo", art.patch("M_DOOM"))
+    return f"--mx:calc(({x0} + var(--px)*{scale})*100cqw/320);--my:calc(({y0} + var(--py)*{scale})*100cqw/320)"
+
+
 def build():
     level = Level(WAD)
     art = Art(level.wad)
     regs = controls(level)
     world = scene(level, art)
-    art.hud()
+    art.hud(first_ammo=0)
     art.sprites()
+    sprites, rules = combat(level, art, regs)
+    map_style = automap(level, art)
     codes = {0xE000 + i: k for i, k in enumerate(art.layers)}
     logic = machine(level, art, codes)
     logic.save(ROOT / "DoomType-Live.ttf")
@@ -223,7 +391,10 @@ def build():
         "REGS": regs.style(),
         "BUS": "".join(regs.html),
         "STEP": str(level.step),
-        "WORLD": world,
+        "WORLD": world + sprites,
+        "COMBAT": rules,
+        "MAP": map_style,
+        "TOTAL": str(len(level.guards)),
         "MACHINE": encode(logic),
     }.items():
         page = page.replace("{{" + k + "}}", v)
