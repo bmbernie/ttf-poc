@@ -70,7 +70,7 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
 
 `--actions` enumerates all 355 nonempty press orders with at most one action per axis plus fire. It checks the held mask after each press and each reverse-order release, then checks 36 double taps during holds and four cases where the newest key repeats as the preceding one is released. This longer input test keeps the player active through death or level completion. It does not establish that arbitrary release orders are distinguishable.
 
-`--signals` tests delayed auto-repeat against fresh presses, Space and pointer actions during movement, and fast and slow tab switches where the other tab receives the releases.
+`--signals` tests delayed auto-repeat against fresh presses, Space and pointer actions during movement, and fast and slow tab switches where the other tab receives the releases. It also checks six repeat bursts interrupted by a release and a caret displaced one letter from the end. Both cases came from local play sessions.
 
 `--navigation` checks both Page keys with a turn in both press and release orders, closely spaced presses, taps, repeats, wheel input and overlapping direction changes on two or three axes.
 
@@ -80,6 +80,24 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     python probe_dom.py --control editable-button --trace "w Space d -d -Space -w click blur"
 
 The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
+
+### Capture and replay a control bug
+
+With the live page built and Playwright installed, run [Debug-Hangar.cmd](Debug-Hangar.cmd) on Windows or `python debug_live.py`. This opens a temporary offline Chrome page with a JavaScript observer. The normal page stays script-free.
+
+**Keys** shows the game controls held in the focused editor. **Game** shows the actions read from CSS. If an unexpected or missing action lasts 450 ms during play, the observer saves the preceding 20 seconds of control events and game state. Press **X** to save manually before clearing movement. Close the window to stop recording.
+
+Captures stay in the Git-ignored `.doomtype/diagnostics/` directory. Each JSON file includes the build hash, Chrome version, control timing and sampled registers. During play, `live.json` shows the current status. Delete the trace files when you are finished with them.
+
+    python verify_doom_live.py --replay latest
+    python verify_doom_live.py --replay all
+    python verify_doom_live.py --replay .doomtype/diagnostics/trace-example.json
+    python verify_doom_live.py --diagnostics
+    python -m unittest test_regressions
+
+`latest` selects the newest automatic capture and `all` checks every automatic capture, reporting all failures together. Use a specific filename for manual captures. Replay sends the last control sequence with its recorded timing to offline Chrome with JavaScript disabled. It keeps the player alive and compares the settled actions with the expected controls. It starts from a fresh editor and cannot reproduce a previous caret position or guarantee that Chrome batches the same events together. For example, a W press and D release 4 ms apart can still look like a quick W tap.
+
+`--diagnostics` forces a spurious D in a temporary copy, verifies automatic and manual recording and replays the saved input against the regular build. The WAD-free unit suite checks the page isolation, timing, held keys, focus boundaries and control filtering.
 
 ## Hangar · Doom in a browser font
 

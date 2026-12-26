@@ -263,6 +263,8 @@ def keyboard(regs):
     # Sample the width one layout later to align it with SMIL events.
     regs.add("cmd", "round(var(--rawCmd),1)")
     regs.add("prior", "var(--packet)")
+    regs.add("inset", "var(--inserted)")
+    regs.add("lastKey", "var(--latest)")
     # The font identifies typed letters. SMIL observes the interval from
     # keypress to keyup without a script or waiting for keyboard auto-repeat.
     for signal, sensor in SENSORS.items():
@@ -308,10 +310,12 @@ def keyboard(regs):
 --pageEnd:min(1,abs(round(var(--endPhase),1) - round(var(--priorEnd),1)));
 --unmatched:max(0,var(--anonymous) + round(var(--waiting),1) - var(--pageEnd));
 --movingScroll:min(1,round(max(var(--upScroll),var(--downScroll)),1));
---defer:calc((1 - var(--resetScroll))*max(var(--navStart),var(--paging))*min(1,var(--unmatched))*clamp(0,round(var(--release),1) - 1050*(1 - var(--movingScroll)),1));
+/* Before the first scroll, allow the full release ramp for Chrome to
+   dispatch it. Once scrolling has started, keep the shorter idle grace. */
+--defer:calc((1 - var(--resetScroll))*max(var(--navStart),var(--paging))*min(1,var(--unmatched))*clamp(0,round(var(--release),1) - 1050*var(--paging)*(1 - var(--movingScroll)),1));
 --ups:calc(var(--unmatched) - var(--defer));
 --edge:min(1,var(--ups));
---lead:mod(var(--pr) - 1,8);
+--lead:round(var(--lastKey),1);
 --repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,round(var(--chord),1)));
 --previousMask:round(var(--chord),1);"""
     ]
@@ -345,16 +349,18 @@ def keyboard(regs):
 --batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
 --confirm:calc(var(--repeat)*var(--fast)*var(--down)*max(round(var(--candidate),1),round(var(--pending),1)*var(--batchRepeat)));
 --remove:max(var(--drop) + var(--reassert),var(--confirm)*(1 + round(var(--candidate),1)));
---activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*var(--edge)));
+--activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*max(var(--edge),round(var(--pending),1))));
 """)
     # Key-up has no letter. Keep the previous inference revisable until
     # another press. Two closely spaced identical presses after that up
     # are evidence of auto-repeat. The first one may have already put
     # the repeating key back on the stack, so remove it before correcting.
+    # When a final repeat and an up arrive together, the up wins. A delayed
+    # font packet from before the release must not cancel the correction.
     regs.store(
         "pending",
         [
-            ("max(1 - var(--enable),var(--fresh))", 0),
+            ("max(1 - var(--enable),var(--fresh)*var(--down))", 0),
             ("var(--edge)", "min(1,var(--drop))"),
         ],
     )

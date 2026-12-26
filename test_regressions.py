@@ -35,6 +35,86 @@ def run_in_ft(version, code):
     return proc.stdout
 
 
+class TestLiveDiagnostics(unittest.TestCase):
+    def test_instrumentation_stays_in_private_copy(self):
+        from debug_live import instrument
+
+        source = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
+        self.assertNotIn("<script", source)
+        self.assertNotIn("script-src", source)
+        page = instrument(source)
+        nonce = page.split("script-src 'nonce-")[1].split("'")[0]
+        self.assertIn(f'<script nonce="{nonce}">', page)
+        self.assertNotIn(nonce, instrument(source))
+        with self.assertRaises(ValueError):
+            instrument("<main></main>")
+
+    def test_replay_preserves_repeat_timing_and_stuck_history(self):
+        from debug_live import replay_plan
+
+        def event(t, key, before, action="down"):
+            return {"t": t, "type": action, "key": key, "before": list(before)}
+
+        data = {
+            "version": 1,
+            "t": 2000,
+            "expected": ["d"],
+            "events": [
+                event(50, "a", ""),
+                event(100, "a", "a", "up"),
+                event(500, "w", ""),
+                event(750, "d", "w"),
+                event(950, "d", "wd"),
+                event(955, "w", "wd", "up"),
+                event(1265, "d", "d"),
+            ],
+            "samples": [
+                {"t": 400, "physical": [], "observed": [], "state": {"chord": 0}},
+                {
+                    "t": 1000,
+                    "physical": ["d"],
+                    "observed": ["w"],
+                    "state": {"chord": 1},
+                },
+            ],
+        }
+        plan, duration, expected = replay_plan(data)
+        self.assertEqual(
+            plan,
+            [
+                (0, "down", "w"),
+                (250, "down", "d"),
+                (450, "down", "d"),
+                (455, "up", "w"),
+                (765, "down", "d"),
+            ],
+        )
+        self.assertEqual((duration, expected), (1500, {"d"}))
+        data["events"][2]["key"] = "Enter"
+        with self.assertRaises(ValueError):
+            replay_plan(data)
+
+    def test_replay_focus_boundary_and_truncated_hold(self):
+        from debug_live import replay_plan
+
+        data = {
+            "version": 1,
+            "t": 1200,
+            "expected": [],
+            "samples": [],
+            "events": [
+                {"t": 0, "type": "down", "key": "w", "before": []},
+                {"t": 300, "type": "blur"},
+                {"t": 600, "type": "up", "key": "Mouse", "before": ["Mouse"]},
+            ],
+        }
+        plan, _, _ = replay_plan(data)
+        self.assertEqual(plan, [(0, "down", "Mouse"), (180, "up", "Mouse")])
+        data["events"][-1]["t"] = 200
+        with self.assertRaises(ValueError):
+            replay_plan(data)
+
+
 class TestPhaseCoastRegressions(unittest.TestCase):
     def test_post_table_contracts(self):
         # webfont.py looks up font['glyf']['sunset'], so PhaseCoast.ttf must keep post v2.0.

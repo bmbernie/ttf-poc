@@ -28,13 +28,23 @@ main{
 --phase:round(down,var(--p1)/512,1);
 --previous:round(down,(var(--pr) - 1)/512,1);
 --arrivals:calc(min(1,abs(var(--packet) - var(--pr)))*(1 + mod(var(--phase) - var(--previous) - 1,3)));
---digit0:calc(mod(var(--p1),8)*clamp(0,var(--arrivals),1));
---digit1:calc(mod(round(down,var(--p1)/8,1),8)*clamp(0,var(--arrivals) - 1,1));
---digit2:calc(mod(round(down,var(--p1)/64,1),8)*clamp(0,var(--arrivals) - 2,1));
+/* If the caret backed up one letter, the last digit stays put and the
+   second digit changes instead of receiving the old last digit. */
+--tail:mod(var(--p1),8);
+--middle:mod(round(down,var(--p1)/8,1),8);
+--oldest:mod(round(down,var(--p1)/64,1),8);
+--priorTail:mod(var(--pr) - 1,8);
+--sameTail:max(0,1 - abs(var(--tail) - var(--priorTail)));
+--single:max(0,1 - abs(var(--arrivals) - 1));
+--inserted:calc(var(--sameTail)*min(1,var(--pr))*max(var(--single)*min(1,abs(var(--middle) - var(--priorTail))),(1 - var(--single))*round(var(--inset),1)));
+--latest:calc(var(--tail) + var(--inserted)*(var(--middle) - var(--tail)));
+--digit0:calc(var(--latest)*clamp(0,var(--arrivals),1));
+--digit1:calc((var(--middle) + var(--inserted)*(var(--oldest) - var(--middle)))*clamp(0,var(--arrivals) - 1,1));
+--digit2:calc(var(--oldest)*(1 - var(--inserted))*clamp(0,var(--arrivals) - 2,1));
 --clk:round(var(--clock),1);
 --dead:clamp(0,round(var(--wounds),1) - 3,1);
 --playing:calc((1 - var(--dead))*(1 - round(var(--won),1)));
---enable:calc((1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),mod(var(--p1),8)));
+--enable:calc((1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),var(--latest)));
 --firing:calc(var(--playing)*(1 - var(--map))*max(var(--mouse),var(--pressf))*clamp(0,50 - round(var(--used),1),1));
 --shoot:calc(var(--pulse)*var(--firing)*max(0,1 - round(var(--cool),1)));
 --flash:calc(var(--firing)*clamp(0,5 - round(var(--cool),1),1));

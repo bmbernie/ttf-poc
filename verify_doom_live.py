@@ -1,6 +1,7 @@
 """Verify the Live font with HarfBuzz, optionally exercising Chrome offline."""
 
 import io
+import json
 import re
 import sys
 from base64 import b64decode
@@ -388,6 +389,43 @@ def verify_signals(page, start, client):
             stack = stack[:-1]
             expect(stack)
 
+    # A captured W+D trace ended a burst of repeats 5 ms before W came
+    # up. D resumed repeating after 310 ms. Check both the corrected
+    # action and the next opposite tap, which used to inherit a stale W.
+    for stack in ("wd", "wa", "sa", "sd", "wdf", "fqaw"):
+        read = start()
+        hold(stack)
+        key = stack[-1]
+        page.keyboard.down(key)
+        page.keyboard.up(stack[-2])
+        page.wait_for_timeout(310)
+        for _ in range(4):
+            page.keyboard.down(key)
+            page.wait_for_timeout(34)
+        remaining = stack[:-2] + key
+        expect(remaining)
+        unwind(remaining)
+        page.keyboard.press("s")
+        expect("", retired=0)
+    print("Passed six repeat bursts interrupted by a release.", flush=True)
+
+    # Reproduce the captured "dad" -> "aad" history. When the caret is
+    # before the final D, each new key used to turn right indefinitely.
+    read = start()
+    for key in "dad":
+        hold(key)
+        unwind(key)
+    page.keyboard.press("ArrowLeft")
+    expect("")
+    for key in "awsdsw":
+        hold(key)
+        unwind(key)
+    page.keyboard.press("End")
+    expect("")
+    hold("wa")
+    unwind("wa")
+    print("Passed mid-text insertion and return to the end.", flush=True)
+
     # Either the older key came up and the newest key is auto-repeating,
     # or the newest came up and was pressed again after a gap.
     for stack in ("wd", "dw", "sa", "wdf", "wdqf", "fqaw"):
@@ -577,7 +615,125 @@ def verify_navigation(page, start):
     print("Passed eight overlapping two- and three-axis reversals.", flush=True)
 
 
-def verify_browser(switches=False, actions=False, signals=False, navigation=False):
+def verify_diagnostics():
+    """Inject a known extra action into a temporary diagnostic page only."""
+    from playwright.sync_api import sync_playwright
+
+    from debug_live import open_game
+
+    with TemporaryDirectory() as tmp:
+        logs = Path(tmp) / "traces"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = open_game(browser, Path(tmp), logs)
+            status = page.locator("#status")
+            status.filter(has_text="Watching").wait_for(timeout=5000)
+            page.keyboard.press("z")
+            page.wait_for_timeout(250)
+            page.keyboard.down("w")
+            page.locator("#game").filter(has_text="W").wait_for(timeout=5000)
+            page.add_style_tag(content="main{--pressd:1!important}")
+            status.filter(has_text="1 saved").wait_for(timeout=5000)
+            page.keyboard.press("x")
+            status.filter(has_text="2 saved").wait_for(timeout=5000)
+            page.keyboard.up("w")
+            browser.close()
+        auto, manual = sorted(logs.glob("trace-*.json"))
+        data = json.loads(auto.read_text(encoding="utf8"))
+        assert data["reason"] == "extra action"
+        assert data["expected"] == ["w"] and data["observed"] == ["w", "d"], (
+            data["expected"],
+            data["observed"],
+        )
+        assert [e["key"] for e in data["events"]] == ["w"]
+        assert json.loads(manual.read_text(encoding="utf8"))["reason"] == "manual"
+        verify_browser(replay=auto)
+    print(
+        "Passed automatic and manual capture, control filtering and script-free replay."
+    )
+
+
+def replay_traces(page, start, path):
+    from debug_live import LOGS, replay_plan
+
+    paths = (
+        sorted(LOGS.glob("trace-*.json"), reverse=True)
+        if path in ("latest", "all")
+        else [Path(path)]
+    )
+    count = 0
+    failed = []
+    for trace in paths:
+        data = json.loads(trace.read_text(encoding="utf8"))
+        if path in ("latest", "all") and data["reason"] == "manual":
+            continue
+        count += 1
+        try:
+            replay_trace(page, start, trace, data, *replay_plan(data))
+        except (AssertionError, ValueError) as exc:
+            if path != "all":
+                raise
+            print(f"Failed {trace.name} with {exc}", flush=True)
+            failed.append(trace.name)
+        if path == "latest":
+            break
+    if not count:
+        raise SystemExit("No automatic diagnostic captures found")
+    print(f"Passed {count - len(failed)} of {count} replays.", flush=True)
+    if failed:
+        raise SystemExit("Failed traces include " + ", ".join(failed))
+
+
+def replay_trace(page, start, trace, data, plan, duration, expected):
+    print(f"Replaying {trace.name} ({len(plan)} events, {duration} ms)", flush=True)
+    read = start()
+    page.mouse.move(410, 310)
+    started = monotonic()
+
+    def wait_until(ms):
+        delay = ms - (monotonic() - started) * 1000
+        if delay > 0:
+            page.wait_for_timeout(delay)
+
+    held = set()
+    try:
+        for ms, action, key in plan:
+            wait_until(ms)
+            if key == "Mouse":
+                getattr(page.mouse, action)()
+            else:
+                getattr(page.keyboard, action)(key)
+            (held.add if action == "down" else held.discard)(key)
+        # Slow CDP dispatch can miss the original deadline. Always let the
+        # last real release and the three-tick tap animation settle.
+        page.wait_for_timeout(max(180, duration - plan[-1][0]))
+        state = read()
+    finally:
+        for key in held:
+            if key == "Mouse":
+                page.mouse.up()
+            else:
+                page.keyboard.up(key)
+    observed = {k for k in "wasdfqe" if state["press" + k]}
+    for key, prop in (
+        ("Space", "space"),
+        ("PageUp", "upHeld"),
+        ("PageDown", "downHeld"),
+        ("Mouse", "mouse"),
+    ):
+        if state[prop]:
+            observed.add(key)
+    print(
+        f"Expected {sorted(expected)}, captured {data['observed']}, replayed {sorted(observed)}"
+    )
+    assert observed == expected, {
+        k: state[k] for k in ("chord", "pending", "retired", "upPhase", "focused")
+    }
+
+
+def verify_browser(
+    switches=False, actions=False, signals=False, navigation=False, replay=None
+):
     from playwright.sync_api import sync_playwright
 
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -589,7 +745,7 @@ def verify_browser(switches=False, actions=False, signals=False, navigation=Fals
         client.send("CSS.enable")
         source = PAGE.read_text(encoding="utf8")
 
-        if actions or signals:
+        if actions or signals or replay:
             # Long input-only traversals can outlive a player.
             source = source.replace("</style>", "main{--playing:1!important}</style>")
 
@@ -645,6 +801,10 @@ def verify_browser(switches=False, actions=False, signals=False, navigation=Fals
                     return read
             raise AssertionError("Game did not settle on the idle input")
 
+        if replay:
+            replay_traces(page, ready, replay)
+            browser.close()
+            return
         if navigation:
             verify_navigation(page, ready)
             browser.close()
@@ -817,6 +977,12 @@ def verify_browser(switches=False, actions=False, signals=False, navigation=Fals
 
 if __name__ == "__main__":
     verify_font()
+    if "--replay" in sys.argv:
+        if sys.argv[-1] == "--replay":
+            raise SystemExit("Pass a trace path, latest or all after --replay")
+        verify_browser(replay=sys.argv[sys.argv.index("--replay") + 1])
+    if "--diagnostics" in sys.argv:
+        verify_diagnostics()
     if "--browser" in sys.argv:
         verify_browser()
     if "--switches" in sys.argv:
