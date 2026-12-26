@@ -269,22 +269,83 @@ def keyboard(regs):
     regs.add("held", content=KEY_SENSOR)
     regs.add("release", content=RELEASE_SENSOR)
     regs.add("lastRelease", "var(--release)")
+    # SMIL reports the release edge but not its key. Keep the mask from
+    # before a release so a following opposite direction can replace just
+    # that axis. In the other order, consume the displaced key's release.
+    opposite = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}
     members = []
+    swaps = []
     rules = [
         """
 --fresh:min(1,var(--arrivals));
 --down:clamp(0,round(var(--held),1),1);
---carry:calc(var(--down)*(1 - clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1)));"""
+--edge:clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1);
+--recent:clamp(0,round(var(--release),1) - 480,1);
+--lead:mod(var(--pr) - 1,8);
+--previousMask:round(var(--chord),1);
+--repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,var(--previousMask)));
+--survivor:max(var(--down),round(var(--justRepeated),1));
+--savedMask:round(var(--saved),1);
+--lookup:calc(var(--recent)*(1 - var(--edge))*min(1,var(--savedMask)));
+--source:calc((1 - var(--lookup))*var(--previousMask) + var(--lookup)*var(--savedMask));"""
     ]
     for i, key in enumerate("wasdfqe", 1):
-        matches = [f"max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)]
+        # Browser layout can batch an old direction's auto-repeat with its
+        # replacement. Rank newer letters higher while changing a chord.
+        # Simultaneous opposite taps from rest still cancel each other.
+        matches = [
+            f"max(0,1 - abs(var(--digit{j}) - {i}))*(1 + {2 - j}*min(1,var(--previousMask)))"
+            for j in range(3)
+        ]
+        competing = f"var(--rank{opposite[key]})" if key in opposite else "0"
         bit = 1 << (i - 1)
-        opposite = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}.get(key)
-        keep = f"(1 - var(--new{opposite}))" if opposite else "1"
         rules.append(f"""
---new{key}:max({",".join(matches)});
---member{key}:max(var(--new{key}),var(--carry)*{keep}*mod(round(down,round(var(--chord),1)/{bit},1),2));
---life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--down)*var(--member{key})));
+--rank{key}:max({",".join(matches)});
+--new{key}:clamp(0,var(--rank{key}) - {competing},1);
+--old{key}:mod(round(down,var(--previousMask)/{bit},1),2);
+--base{key}:mod(round(down,var(--source)/{bit},1),2);""")
+        if key in opposite:
+            swaps.append(
+                f"var(--new{key})*max(var(--base{opposite[key]}),min(1,var(--rank{opposite[key]})))"
+            )
+    rules.append(f"""
+--swap:max({",".join(swaps)});
+--overlap:max(var(--swap)*var(--edge),round(var(--retired),1)*var(--edge));
+--drop:calc(var(--edge)*(1 - var(--overlap)));
+--resume:calc(var(--swap)*var(--lookup));
+--pending:max(var(--swap)*(1 - var(--lookup)),round(var(--retired),1));
+--coast:max(0,round(var(--grace),1) - var(--pulse));
+--remaining:max(0,round(var(--bridge),1) - var(--pulse));
+--carry:max(var(--down),var(--overlap),min(1,var(--remaining)));
+--rebuild:calc(var(--fresh)*(1 - var(--swap))*max(var(--drop),var(--lookup)));
+""")
+    regs.add(
+        "saved",
+        "var(--enable)*(1 - var(--fresh))*(var(--drop)*var(--previousMask) + (1 - var(--edge))*var(--recent)*var(--savedMask))",
+    )
+    regs.add("justRepeated", "var(--repeat)")
+    regs.add("retired", "var(--enable)*(1 - var(--edge))*var(--pending)")
+    # Briefly keep the other axes moving while the new key arrives. A
+    # bounded bridge also covers a keyup arriving after the replacement
+    # keydown, until auto-repeat takes over. A second keyup cancels both.
+    regs.add(
+        "grace",
+        "var(--enable)*max(1 - var(--fresh),var(--repeat))*(var(--drop)*6 + (1 - var(--edge))*var(--coast))",
+    )
+    regs.add(
+        "bridge",
+        "var(--enable)*max(42*max(var(--overlap),var(--resume)),(1 - var(--edge))*(1 - var(--down))*var(--remaining))",
+    )
+    # The field can reflect a repeat one layout before SMIL reports the
+    # preceding keyup. If the hold is already back on, the newest letter
+    # is the survivor. Otherwise it is the likely released direction.
+    for i, key in enumerate("wasdfqe", 1):
+        bit = 1 << (i - 1)
+        keep = f"(1 - var(--new{opposite[key]}))" if key in opposite else "1"
+        rules.append(f"""
+--retain{key}:max(var(--resume)*var(--base{key}),var(--old{key})*(1 - var(--rebuild))*max(var(--carry)*(1 - var(--drop)),var(--drop)*abs(var(--survivor) - min(1,abs(var(--lead) - {i}))),(1 - var(--edge))*min(1,var(--coast))));
+--member{key}:max(var(--new{key}),{keep}*var(--retain{key}));
+--life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--member{key})));
 --press{key}:min(1,var(--life{key}));""")
         members.append(f"{bit}*var(--member{key})")
         regs.add(f"ttl{key}", f"max(0,var(--life{key}) - var(--pulse))")
@@ -622,6 +683,15 @@ def build():
         "digit1",
         "digit2",
         "fresh",
+        "edge",
+        "lookup",
+        "source",
+        "swap",
+        "overlap",
+        "drop",
+        "resume",
+        "carry",
+        "rebuild",
         "down",
         "enable",
         "blocked",
@@ -638,6 +708,7 @@ def build():
         "shoot",
         "nearest",
     ]
+    derived.extend("new" + key for key in "wasdfqe")
     for i in range(len(level.guards)):
         derived.extend(
             f"{key}{i}"

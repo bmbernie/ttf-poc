@@ -112,7 +112,146 @@ def verify_font():
     )
 
 
-def verify_browser():
+def verify_switches(page, start):
+    """Use native key events. Exercise each axis against every other axis."""
+    active = set()
+    axes = ("ws", "ad", "qe")
+
+    def press(keys):
+        for k in keys:
+            page.keyboard.down(k)
+            active.add(k)
+
+    def release(keys):
+        for k in keys:
+            page.keyboard.up(k)
+            active.remove(k)
+
+    def expect(label, delay=95):
+        page.wait_for_timeout(delay)
+        want = sum(1 << "wasdfqe".index(k) for k in active)
+        state = read()
+        if state["chord"] != want:
+            page.wait_for_timeout(110)
+            state = read()
+        assert state["chord"] == want, (
+            label,
+            active,
+            want,
+            {
+                k: state[k]
+                for k in (
+                    "chord",
+                    "held",
+                    "release",
+                    "saved",
+                    "retired",
+                    "bridge",
+                    "cmd",
+                    "clock",
+                    "wounds",
+                )
+            },
+        )
+        return state
+
+    # Check real camera movement across both reversal orders, with and
+    # without a gap, in the actual level at spawn (not just the key mask).
+    for first, last in ("ad", "da"):
+        for overlap, gap in ((False, 0), (True, 0), (False, 105), (True, 105)):
+            read = start()
+            expect("spawn", 220)
+            press("w")
+            expect("walk")
+            press(first)
+            expect("walk + turn")
+            for old, new in ((first, last), (last, first), (first, last)):
+                if overlap:
+                    press(new)
+                    page.wait_for_timeout(gap)
+                    release(old)
+                else:
+                    release(old)
+                    page.wait_for_timeout(gap)
+                    press(new)
+                label = ("w", old, new, overlap, gap)
+                before = expect(label)
+                after = expect(label, 180)
+                delta = (after["ang"] - before["ang"] + 60) % 120 - 60
+                assert delta * (1 if new == "d" else -1) > 0, (label, delta)
+                assert (before["oldX"], before["oldY"]) != (
+                    after["oldX"],
+                    after["oldY"],
+                ), label
+            release("w" + last)
+            expect("stop", 310)
+    print(
+        "Passed 24 forward turn reversals, checking movement and heading.", flush=True
+    )
+    # Coalesce a final auto-repeat with the replacement in one field
+    # update. Sending two down() calls can let a layout pass between them.
+    for axis, base in (("ad", "w"), ("ws", "d"), ("qe", "w")):
+        for old, new in (axis, axis[::-1]):
+            read = start()
+            expect("spawn", 200)
+            press(base + old)
+            expect("before batch")
+            page.keyboard.insert_text(old + new)
+            active.add(new)
+            release(old)
+            expect(("batch", old, new), 160)
+            release(new + base)
+            expect("stop", 310)
+    print("Passed 6 batched repeat and reversal checks.", flush=True)
+    checked = set()
+    flips = 0
+    for axis in axes:
+        other = [pair for pair in axes if pair != axis]
+        for i, parts in enumerate(product(*[("", *pair) for pair in other], ("", "f"))):
+            # A fresh spawn per group avoids walls, enemy deaths and empty ammo.
+            read = start()
+            expect("idle", 175)
+            base = "".join(parts)
+            for key in base:
+                press(key)
+                expect(("build", base, key), 55)
+            checked.add(frozenset(active))
+            first, last = axis if i % 2 else axis[::-1]
+            press(first)
+            expect(("add", base, first))
+            checked.add(frozenset(active))
+            for old, new, overlap in ((first, last, True), (last, first, False)):
+                label = (base, old, new, overlap)
+                if overlap:
+                    press(new)
+                    page.wait_for_timeout(75 if i % 2 else 0)
+                    release(old)
+                else:
+                    release(old)
+                    page.wait_for_timeout(0 if i % 2 else 75)
+                    press(new)
+                expect(label, 125)
+                # Only the replacement key repeats, as on Windows.
+                for _ in range(3):
+                    page.keyboard.down(new)
+                    page.wait_for_timeout(30)
+                expect(label)
+                flips += 1
+                checked.add(frozenset(active))
+            release(first + base)
+            expect(("release", base, first), 315)
+        print(
+            f"Passed {axis.upper()} switches with each movement and fire combination.",
+            flush=True,
+        )
+    assert len(checked) == 54 and flips == 108
+    print(
+        f"Passed {len(checked)} movement/fire combinations and {flips} axis changes.",
+        flush=True,
+    )
+
+
+def verify_browser(switches=False):
     from playwright.sync_api import sync_playwright
 
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -164,6 +303,10 @@ def verify_browser():
                     return state
             raise AssertionError(state)
 
+        if switches:
+            verify_switches(page, start)
+            browser.close()
+            return
         read = start()
         check(lambda s: s["clock"] > 1 and s["cell"] == 1024)
 
@@ -326,3 +469,5 @@ if __name__ == "__main__":
     verify_font()
     if "--browser" in sys.argv:
         verify_browser()
+    if "--switches" in sys.argv:
+        verify_browser(switches=True)

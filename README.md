@@ -19,7 +19,9 @@ Press **F** twice to take down the first guard. Tap a key for a short action or 
 | M | Pause and show the automap. Press X or a movement key to resume |
 | F5 | Restart |
 
-Keys light up while their actions are active. A quick tap lasts three ticks (about 86 ms at full speed). Holding multiple keys keeps their actions running together through the initial system repeat delay. The script-free controls can detect a release but cannot tell which key went up. A release clears the combination. The next typed letter or system repeat starts the remaining action. If the OS sends no repeat, press the remaining key again.
+Keys light up while their actions are active. A quick tap lasts three ticks (about 86 ms at full speed). Hold **W** and switch between **A** and **D** to steer while walking. You can release the old direction first or press the new direction before letting go. The same handling applies to **W/S** and **Q/E** reversals.
+
+The script-free page detects a release but cannot identify the released key. It keeps the other actions moving for up to six ticks while waiting for a replacement and remembers the combination for about 700 ms. When directions overlap, it allows up to 42 ticks for the new key to start repeating. Long gaps, disabled system repeat or unrelated key releases can still interrupt a hold. Press **X** to cancel all keyboard actions.
 
 ### How the live loop works
 
@@ -42,6 +44,8 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
 
     uv pip install playwright==1.66.1
     python verify_doom_live.py --browser
+
+To run the longer keyboard tests, use `python verify_doom_live.py --browser --switches`. They check the camera's position and heading through 24 forward turn reversals, exercise six cases where a repeat and a reversal arrive in the same update, then check the active keys for 54 combinations (including idle) and 108 direction changes. The combination test covers one direction or neutral on each of the three axes, with and without firing. It also simulates the system repeating only the newest key.
 
 The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
 
