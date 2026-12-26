@@ -23,7 +23,9 @@ Keys light up while their actions are active. A quick tap lasts three ticks (abo
 
 Hold **W**, turn with **A**, switch to **D**, then let go of **D**. Forward movement continues until you release **W**, even if the keyboard sends no more repeats. You can release the old direction first or press its opposite before letting go. The same handling applies to **W/S** and **Q/E** reversals.
 
-The page knows which letters arrive, but Chrome's script-free release signal has no letter attached. The game assumes the most recently pressed action came up. It accounts for overlapping direction changes. If the newest key immediately repeats, it treats the preceding action as the one released. Releasing an older key first, releasing an unrelated key or sending multiple releases at exactly the same animation time can leave the wrong action active. **X** clears all actions.
+You can hold **Space** to open a door while moving. Releasing **Space** leaves the movement keys alone. Changing tabs or moving focus away clears the keyboard state, including when you release the keys in another tab.
+
+The page sees the letters you press. For letter releases Chrome provides a shared signal. The game initially assumes the newest action came up. It can revise that choice when a key continues repeating, including after the system's initial repeat delay. An older key released without a surviving repeat, a very quick re-press, or releases that Chrome merges at the same animation time can still leave the wrong action active. **X** clears all keyboard actions.
 
 ### How the live loop works
 
@@ -31,7 +33,9 @@ The page knows which letters arrive, but Chrome's script-free release signal has
 
 [The HTML template](doom_live.template.html) uses a glyph at 1,600 px per em to place a one-pixel marker in a hidden scroll container. A view timeline reads the marker position as a number. On the next layout pass that number selects a new OpenType alternate. CSS computes movement, targeting, perspective and state updates around these font lookups. A stepped CSS animation caps the loop at 35 ticks per second. Slow layout can reduce the rate.
 
-The input font packs the last three letters and a sequence number into the text field's width. Four hidden SVG timing elements report press activity, time since release, consecutive releases and a rolling release count. They draw no graphics. Each active key has an order register. Repeats preserve the order, opposite directions replace one another and a release reveals the next held action. A tap within one update gets its own three ticks without taking over the held action.
+An editable HTML button receives typed letters. The input font packs the last three letters and a sequence number into its width. **M** and **R** have reserved widths. Space sets the button's `:active` state and generates a click on release. The page compares the click with key and pointer events to distinguish use from mouse fire. A blur counter catches focus changes even while Chrome suspends layout.
+
+Hidden SVG timing elements measure event order and timing without drawing graphics. Each held action has an order register. Opposite directions replace each other. A tap within one update gets its own three ticks. After an ambiguous release, the next two presses of the same letter can correct the held order if they arrive within 210 ms of each other. This window measures repeat cadence and does not limit how long you can keep walking.
 
 Four vertical doors block movement and line of fire until raised. Doors stay open while you are near them and close about four seconds after you move away. The nine enemies include the six original medium-difficulty placements, two shotgunners from the harder setting and a guard added to the opening view. They pursue the player within local, level-floor bounds. Visibility uses a two-dimensional grid computed at each enemy's starting position plus a live check against the door panels.
 
@@ -41,7 +45,7 @@ This is a partial E1M1 implementation with simplified weapon, damage, enemy and 
 
 [font_state.py](font_state.py) has no dependency on Doom or a WAD. Its Python builders emit a TrueType font and declarative HTML and CSS. [verify_font_state.py](verify_font_state.py) builds a standalone example with a six-event history, a four-state machine and a separate lookup that maps the latest three event bits to eight arbitrary numbers.
 
-- `event_values` assigns numbers to named events. `event_ramp` measures elapsed time. `event_counter` counts up to a limit and resets on another event. `event_phase` cycles through a supplied list of numbers. `event_history` shifts in one bit per event, newest bit first. Use distinct SVG ID prefixes for independent chains.
+- `event_values` assigns numbers to named events. `event_ramp` measures elapsed time. `event_counter` counts up to a limit and resets on another event. `event_window` uses a rotating set of timed pulses to count recent events. `event_phase` cycles through a supplied list of numbers. `event_history` shifts in one bit per event, newest bit first. Use distinct SVG ID prefixes for independent chains.
 - `Registers.store` accepts ordered pairs of CSS expressions for a condition and a value. The first active condition writes the value. Otherwise the register holds its previous value. A write can read any register, including itself.
 - `Lookup` compiles a rectangular table into two OpenType features. `Registers.mapped` selects a row and column using CSS expressions. By default the previous output selects the column. For example, an event can choose a transition row while the register remembers the current state.
 - Each table supports up to 255 rows and 255 columns, with integer outputs from 0 to 1,600. Use separate registers for additional values. A history holds up to ten bits. The live loop uses the same primitives for steering, health, ammunition, pickups and the exit.
@@ -56,11 +60,18 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     uv pip install playwright==1.66.1
     python verify_font_state.py
     python verify_doom_live.py --browser
-    python verify_doom_live.py --switches --actions
+    python verify_doom_live.py --switches --actions --signals
 
 `--switches` checks the camera through 24 turn reversals and the return to straight walking. It also tests six batched repeats with direction changes, 54 movement and fire combinations including idle, and 108 reversals with only the newest key repeating.
 
 `--actions` enumerates all 355 nonempty press orders with at most one action per axis plus fire. It checks the held mask after each press and each reverse-order release, then checks 36 double taps during holds and four cases where the newest key repeats as the preceding one is released. This longer input test keeps the player active through death or level completion. It does not establish that arbitrary release orders are distinguishable.
+
+`--signals` tests delayed auto-repeat against fresh presses, Space and pointer actions during movement, and fast and slow tab switches where the other tab receives the releases.
+
+[probe_dom.py](probe_dom.py) compares the visible event and CSS changes from releasing W or D first across 24 control types. Use `--trace` to inspect each step of a different interaction. A key name presses the key, a leading minus releases it, and `click` and `blur` trigger pointer and focus changes.
+
+    python probe_dom.py
+    python probe_dom.py --control editable-button --trace "w Space d -d -Space -w click blur"
 
 The browser checks cover taps, sustained combinations with and without system repeats, mouse fire, all four doors and combat. They seed individual encounters and the exit in temporary copies of the page. The route from spawn to the exit is checked separately on the collision grid.
 

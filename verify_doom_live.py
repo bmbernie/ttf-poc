@@ -13,17 +13,7 @@ from time import monotonic
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 
-from doom_live import (
-    CADENCE_SENSOR,
-    COUNT_SENSOR,
-    EM,
-    KEY_SENSOR,
-    PHASE_SENSOR,
-    RELEASE_SENSOR,
-    ROOT,
-    WAD,
-    Level,
-)
+from doom_live import EM, ROOT, SENSORS, WAD, Level
 
 PAGE = ROOT / "doom-live.html"
 
@@ -34,13 +24,7 @@ def verify_font():
     # Only the empty keyboard timing elements may use SVG. All graphics
     # remain font outlines, and the input path must be entirely scriptless.
     without_sensors = page
-    for sensor in (
-        KEY_SENSOR,
-        RELEASE_SENSOR,
-        COUNT_SENSOR,
-        PHASE_SENSOR,
-        CADENCE_SENSOR,
-    ):
+    for sensor in SENSORS.values():
         assert page.count(sensor.encode()) == 1
         without_sensors = without_sensors.replace(sensor.encode(), b"")
     assert not re.search(
@@ -79,7 +63,11 @@ def verify_font():
     assert read("w", calt=1) == 506
     assert read("WW", calt=1) == 970
     assert read("W" * 300, calt=1) == 1098
-    assert read("WASD@#M", calt=1) == 1
+    assert read("WASD@#M", calt=1) == 1540
+    for phase in range(3):
+        for key, base in (("m", 1540), ("r", 1537)):
+            assert read("w" * phase + key, calt=1) == base + phase
+            assert read(key + "d", calt=1) == read("xd", calt=1)
     for i in range(105):
         assert read("\uf005", tick=1 + i) == (i + 1) % 105
     for i in range(120):
@@ -358,18 +346,125 @@ def verify_actions(page, start):
     )
 
 
-def verify_browser(switches=False, actions=False):
+def verify_signals(page, start, client):
+    """Drive the DOM through physical keys, focus changes and pointer clicks."""
+
+    def expect(keys, **signals):
+        want = sum(1 << "wasdfqe".index(k) for k in keys)
+        expected = dict(chord=want, **signals)
+        for delay in (130, 140, 260):
+            page.wait_for_timeout(delay)
+            state = read()
+            if all(state[k] == v for k, v in expected.items()):
+                return state
+        raise AssertionError(
+            (
+                keys,
+                expected,
+                {
+                    k: state[k]
+                    for k in (
+                        *expected,
+                        "held",
+                        "upPhase",
+                        "pending",
+                        "candidate",
+                        "cadence",
+                        "cmd",
+                        "blurPhase",
+                    )
+                },
+            )
+        )
+
+    def hold(stack):
+        for i, k in enumerate(stack):
+            page.keyboard.down(k)
+            expect(stack[: i + 1])
+
+    def unwind(stack):
+        while stack:
+            page.keyboard.up(stack[-1])
+            stack = stack[:-1]
+            expect(stack)
+
+    # Either the older key came up and the newest key is auto-repeating,
+    # or the newest came up and was pressed again after a gap.
+    for stack in ("wd", "dw", "sa", "wdf", "wdqf", "fqaw"):
+        read = start()
+        for fresh, gap in ((False, 195), (False, 540), (True, 240)):
+            hold(stack)
+            newest = stack[-1]
+            page.keyboard.up(newest if fresh else stack[-2])
+            page.wait_for_timeout(gap)
+            page.keyboard.down(newest)
+            page.wait_for_timeout(380 if fresh else 38)
+            page.keyboard.down(newest)
+            remaining = stack if fresh else stack[:-2] + newest
+            expect(remaining)
+            unwind(remaining)
+    print(
+        "Passed delayed repeats and fresh re-presses for six ordered chords.",
+        flush=True,
+    )
+
+    read = start()
+    hold("w")
+    page.keyboard.down("Space")
+    expect("w", space=1, mouse=0)
+    page.keyboard.down("d")
+    expect("wd", space=1, mouse=0)
+    page.keyboard.up("d")
+    expect("w", space=1, mouse=0)
+    page.keyboard.up("Space")
+    expect("w", space=0, mouse=0, used=0)
+    page.keyboard.press("Space")
+    expect("w", space=0, mouse=0, used=0)
+    page.mouse.move(410, 310)
+    page.mouse.down()
+    expect("w", mouse=1, space=0)
+    page.mouse.up()
+    expect("w", mouse=0, space=0)
+    unwind("w")
+    print("Passed independent Space, mouse and movement signals.", flush=True)
+
+    # Playwright normally keeps a background page artificially focused.
+    other = page.context.new_page()
+    page.bring_to_front()
+    for delay in (0, 700):
+        for keys in ("w", "wa", "wdqf"):
+            read = start()
+            client.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+            page.bring_to_front()
+            hold(keys)
+            before = read()["blurPhase"]
+            other.bring_to_front()
+            for k in keys:
+                other.keyboard.up(k)
+            if delay:
+                page.wait_for_timeout(delay)
+            page.bring_to_front()
+            after = expect("", focused=1)
+            assert after["blurPhase"] != before
+            hold("s")
+            unwind("s")
+    other.close()
+    print("Passed six tab switches with releases on the other tab.", flush=True)
+
+
+def verify_browser(switches=False, actions=False, signals=False):
     from playwright.sync_api import sync_playwright
 
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(java_script_enabled=False, offline=True)
+        context = browser.new_context(java_script_enabled=False, offline=True)
+        page = context.new_page()
         client = page.context.new_cdp_session(page)
         client.send("DOM.enable")
         client.send("CSS.enable")
         source = PAGE.read_text(encoding="utf8")
 
-        if actions:
+        if actions or signals:
             # Long input-only traversals can outlive a player.
             source = source.replace("</style>", "main{--playing:1!important}</style>")
 
@@ -425,6 +520,10 @@ def verify_browser(switches=False, actions=False):
                     return read
             raise AssertionError("Game did not settle on the idle input")
 
+        if signals:
+            verify_signals(page, ready, client)
+            browser.close()
+            return
         if switches or actions:
             (verify_switches if switches else verify_actions)(page, ready)
             browser.close()
@@ -595,3 +694,5 @@ if __name__ == "__main__":
         verify_browser(switches=True)
     if "--actions" in sys.argv:
         verify_browser(actions=True)
+    if "--signals" in sys.argv:
+        verify_browser(signals=True)

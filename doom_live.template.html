@@ -15,11 +15,14 @@ body{animation:beats 1s steps(35,end) infinite;margin:0;min-height:100vh;display
 main{
 {{COMBAT}}
 --pulse:calc((1 - var(--map))*clamp(0,abs(round(var(--beat),1) - round(var(--last),1)),1));
---map:0;
---mouse:0;
+--map:clamp(0,round(var(--cmd),1) - 1539,1);
+--pressed:0;
+--mouse:calc(var(--focused)*max(round(var(--armed),1)*round(var(--pointer),1),min(1,round(var(--clickPulse),1))));
+--space:calc(round(var(--armed),1)*(1 - var(--mouse)));
 --focused:0;
---use:clamp(0,round(var(--cmd),1) - 1536,1);
---packet:calc((1 - var(--use))*round(var(--cmd),1) + var(--use)*(1 + 512*(round(var(--cmd),1) - 1537)));
+--special:clamp(0,round(var(--cmd),1) - 1536,1);
+--use:calc(var(--special) - var(--map));
+--packet:calc((1 - var(--special))*round(var(--cmd),1) + var(--special)*(1 + 512*mod(round(var(--cmd),1) - 1537,3)));
 --p1:calc(var(--packet) - 1);
 --pr:round(var(--prior),1);
 --phase:round(down,var(--p1)/512,1);
@@ -31,7 +34,7 @@ main{
 --clk:round(var(--clock),1);
 --dead:clamp(0,round(var(--wounds),1) - 3,1);
 --playing:calc((1 - var(--dead))*(1 - round(var(--won),1)));
---enable:calc(var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),mod(var(--p1),8)));
+--enable:calc((1 - var(--lostFocus))*var(--focused)*var(--playing)*(1 - var(--map))*min(1,var(--packet),mod(var(--p1),8)));
 --firing:calc(var(--playing)*(1 - var(--map))*max(var(--mouse),var(--pressf))*clamp(0,50 - round(var(--used),1),1));
 --shoot:calc(var(--pulse)*var(--firing)*max(0,1 - round(var(--cool),1)));
 --flash:calc(var(--firing)*clamp(0,5 - round(var(--cool),1),1));
@@ -66,16 +69,15 @@ section{box-shadow:0 0 0 2px #55463f,0 18px 45px #0009;aspect-ratio:8/5;containe
 .flat{background-image:linear-gradient(#0002 1px,transparent 1px),linear-gradient(90deg,#0002 1px,transparent 1px);background-size:64px 64px}
 .hud{font:62.5cqw/1 Engine;white-space:nowrap}
 /* A full-width empty field reports zero, before the first key is typed. */
-.bus input:placeholder-shown{min-width:1600px}
-main:has(#keys:valid:not(:placeholder-shown)){--map:1}
+.bus #keys{appearance:none;white-space:pre;min-width:1px;max-width:1600px;font-feature-settings:"calt" 1;text-align:left;justify-content:start;width:max-content}
+.bus #keys:empty{width:1600px}
 main:has(#keys:focus){--focused:1}
-/* Put the input's trailing padding over the view. The matching negative
+/* Put the button's trailing padding over the view. The matching negative
    margin keeps the timeline marker at the shaped text width. */
 section .bus{position:absolute;z-index:1;height:100%;transform:scaleX(tan(atan2(100cqw,1600px)))}
 section #keys{box-sizing:content-box;pointer-events:auto;cursor:crosshair;height:100%;padding-right:3200px;margin-right:-3200px;transform:translateX(-1600px)}
-/* Keep brief clicks visible through the next tick. */
-main{user-select:none;transition:--mouse 60ms step-end}
-main:has(#keys:active){--mouse:1;transition:none}
+main{user-select:none}
+main:has(#keys:active){--pressed:1}
 header,footer{display:flex;gap:1em;align-items:center;justify-content:space-between}
 header{height:clamp(42px,9vh,74px);letter-spacing:.12em}
 header b{font:136px/1 Engine;height:38px;width:90px;overflow:hidden}
@@ -102,6 +104,6 @@ kbd{color:#f7d199;font:inherit;font-weight:bold;padding:2px 4px;border-radius:3p
 {{KEYS}}</section>
 <footer>
 <span><kbd style="--down:var(--pressw)">W</kbd><kbd style="--down:var(--presss)">S</kbd> Move</span><span><kbd style="--down:var(--pressa)">A</kbd><kbd style="--down:var(--pressd)">D</kbd> Turn</span><span><kbd style="--down:var(--pressq)">Q</kbd><kbd style="--down:var(--presse)">E</kbd> Strafe</span>
-<span><kbd style="--down:var(--firing)">F / Mouse</kbd> Fire</span><span><kbd>Space</kbd> Open</span><span><kbd>X</kbd> Stop</span><span><kbd style="--down:var(--map)">M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
+<span><kbd style="--down:var(--firing)">F / Mouse</kbd> Fire</span><span><kbd style="--down:var(--space)">Space</kbd> Open</span><span><kbd>X</kbd> Stop</span><span><kbd style="--down:var(--map)">M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
 </footer>
 </main></html>

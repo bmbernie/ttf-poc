@@ -15,6 +15,7 @@ from font_state import (
     event_history,
     event_phase,
     event_values,
+    event_window,
 )
 
 
@@ -33,6 +34,7 @@ def fixture():
     down, up = "probe.keydown", "probe.keyup"
     regs.add("events", content=event_history("bit", down, up, 6))
     regs.add("phase", content=event_phase("cycle", up, [0, 173, 581, 3]))
+    regs.add("recent", content=event_window("window", down, 0.5, capacity=3, reset=up))
     regs.add("count", content=event_counter("stage", up, down, 4))
     regs.add("signal", content=event_values([(down, 37), (up, 911), ("probe.blur", 0)]))
     regs.mapped(
@@ -137,9 +139,32 @@ def verify():
         page.get_by_role("button").click()
         expected.update(signal=0, state=fsm.rows[1][expected["state"]])
         check("hold after blur")
+
+        def recent(want):
+            props = client.send("CSS.getComputedStyleForNode", {"nodeId": main})[
+                "computedStyle"
+            ]
+            actual = next(
+                round(float(p["value"])) for p in props if p["name"] == "--recent"
+            )
+            assert actual == want, (actual, want)
+
+        page.locator("#probe").focus()
+        for i in range(4):
+            page.keyboard.down("w")
+            page.wait_for_timeout(60)
+            recent(min(i + 1, 3))
+        page.wait_for_timeout(560)
+        recent(0)
+        page.keyboard.down("w")
+        page.wait_for_timeout(65)
+        recent(1)
+        page.keyboard.up("w")
+        page.wait_for_timeout(65)
+        recent(0)
         browser.close()
     print(
-        "Passed offline Chrome register writes, event histories, release counts and all eight table addresses."
+        "Passed offline Chrome register writes, event histories, timing windows, release counts and all eight table addresses."
     )
 
 

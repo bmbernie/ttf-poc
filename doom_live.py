@@ -51,11 +51,11 @@ def machine(level, art, codes):
     # Key-up events lack a letter. Encode a rolling three-key history
     # plus the length modulo three so repeated letters also change its width.
     # Each digit uses three bits. Missing older letters are ignored by CSS.
-    keys = "xwasdfqer"
+    keys = "xwasdfqerm"
     prev_glyphs = []
     older_glyphs = []
     for i, k in enumerate(keys):
-        slot = i % 8
+        slot = i if i < 8 else 0
         for phase in range(3):
             widths[f"k{phase}{k}"] = EM - (1 + 512 * phase + slot + 7 * 8 + 7 * 64)
         if slot == 7:
@@ -63,7 +63,7 @@ def machine(level, art, codes):
             prev_glyphs.append("blank")
             older_glyphs.append("blank")
         elif i >= 8:
-            # Neutral alias ('r' -> slot 0) shares exact widths with 'x'.
+            # Use and map commands share the neutral history slot.
             prev_glyphs.append(prev_glyphs[slot])
             older_glyphs.append(older_glyphs[slot])
         else:
@@ -75,11 +75,11 @@ def machine(level, art, codes):
     for i in range(32, 127):
         cmap.setdefault(i, "k0x")
 
-    # A use command at the end of the field has a reserved width. When
-    # another key follows, it behaves like a neutral key in the history.
+    # Terminal use and map commands have their own widths for each phase.
     cmap[32] = "k0r"
     for n in range(3):
         widths[f"use{n}"] = EM - 1537 - n
+        widths[f"mapcmd{n}"] = EM - 1540 - n
     features.extend(
         [
             *(
@@ -94,19 +94,23 @@ def machine(level, art, codes):
         @allkeys = [@k0 @k1 @k2];
         @use = [use0 use1 use2];
         @action = [k0r k1r k2r];
+        @mapkey = [k0m k1m k2m];
+        @mapcmd = [mapcmd0 mapcmd1 mapcmd2];
+        @reserved = [@use @mapcmd];
         feature calt {
             lookup sequence {
                 sub @k0 @k0' by @k1;
                 sub @k1 @k0' by @k2;
             } sequence;
             lookup action {
-                ignore sub @action' @allkeys;
+                ignore sub [@action @mapkey]' @allkeys;
                 sub @action' by @use;
+                sub @mapkey' by @mapcmd;
             } action;
             lookup history {
-                sub @allkeys' @allkeys @allkeys @use by blank;
-                sub @allkeys' @allkeys @use by blank;
-                sub @allkeys' @use by blank;
+                sub @allkeys' @allkeys @allkeys @reserved by blank;
+                sub @allkeys' @allkeys @reserved by blank;
+                sub @allkeys' @reserved by blank;
                 sub @allkeys' @allkeys @allkeys @allkeys by blank;
                 sub @allkeys' @allkeys @allkeys by [@older @older @older];
                 sub @allkeys' @allkeys by [@prev @prev @prev];
@@ -194,8 +198,22 @@ RELEASE_SENSOR = event_ramp("keys.keyup;keys.blur")
 COUNT_SENSOR = event_counter("releaseStage", "keys.keyup", "keys.keydown;keys.blur", 7)
 PHASE_SENSOR = event_phase("releasePhase", "keys.keyup", range(8))
 CADENCE_SENSOR = event_window(
-    "keyPulse", "keys.keypress", 0.155, reset="keys.keyup;keys.blur"
+    "keyPulse", "keys.keypress", 0.210, reset="keys.keyup;keys.blur"
 )
+# Space activates a native button. Its click coincides with keyup, while
+# a pointer click follows mouseup. Keep mouse fire independent of Space.
+SENSORS = {
+    "held": KEY_SENSOR,
+    "release": RELEASE_SENSOR,
+    "releases": COUNT_SENSOR,
+    "upPhase": PHASE_SENSOR,
+    "cadence": CADENCE_SENSOR,
+    "activated": event_phase("activation", "keys.click", range(4)),
+    "pointer": event_values([("keys.mousedown", 1), ("keys.mouseup;keys.blur", 0)]),
+    "clickPulse": event_ramp("keys.mousedown", duration=0.08),
+    "keyOrigin": event_values([("keys.keyup", 1), ("keys.mouseup", 0)]),
+    "blurPhase": event_phase("focusLoss", "keys.blur", range(4)),
+}
 ACTIONS = "wasdfqe"
 OPPOSITE = {"w": "s", "s": "w", "a": "d", "d": "a", "q": "e", "e": "q"}
 
@@ -204,23 +222,24 @@ def keyboard(regs):
     regs.add(
         "rawCmd",
         overlay=True,
-        content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
+        content='<button type="button" id="keys" autofocus contenteditable="plaintext-only" spellcheck="false" aria-label="Game controls"></button>',
     )
     # Sample the width one layout later to align it with SMIL events.
     regs.add("cmd", "round(var(--rawCmd),1)")
     regs.add("prior", "var(--packet)")
     # The font identifies typed letters. SMIL observes the interval from
     # keypress to keyup without a script or waiting for keyboard auto-repeat.
-    regs.add("held", content=KEY_SENSOR)
-    regs.add("release", content=RELEASE_SENSOR)
-    # Count consecutive releases and also track their phase across any
-    # intervening presses. A ramp restart is a fallback for a single edge.
-    regs.add("releases", content=COUNT_SENSOR)
+    for signal, sensor in SENSORS.items():
+        regs.add(signal, content=sensor)
+    # The input width can arrive one layout after the two pulses overlap.
+    regs.add("lastCadence", "var(--cadence)")
+    regs.add("armed", "var(--pressed)")
+    regs.add("priorClick", "var(--activated)")
     regs.add("lastRelease", "var(--release)")
-    regs.add("upPhase", content=PHASE_SENSOR)
     regs.add("lastUpPhase", "var(--upPhase)")
     regs.add("lastCount", "var(--releases)")
-    regs.add("cadence", content=CADENCE_SENSOR)
+    # A blur and refocus can both happen while rendering is suspended.
+    regs.add("lastBlur", "var(--blurPhase)")
     # The keyboard provides press identities but anonymous releases. Give
     # each held key a priority. Pressing a second key pushes it, releasing
     # it reveals the previous action indefinitely. Auto-repeat never pushes.
@@ -231,8 +250,11 @@ def keyboard(regs):
         """
 --fresh:min(1,var(--arrivals));
 --down:clamp(0,round(var(--held),1),1);
---ups:max(mod(round(var(--upPhase),1) - round(var(--lastUpPhase),1),8),round(var(--releases),1) - round(var(--lastCount),1));
---edge:max(min(1,var(--ups)),clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1));
+--lostFocus:min(1,abs(round(var(--blurPhase),1) - round(var(--lastBlur),1)));
+--spaceUp:calc(round(var(--keyOrigin),1)*min(1,abs(round(var(--activated),1) - round(var(--priorClick),1))));
+--rawUps:max(mod(round(var(--upPhase),1) - round(var(--lastUpPhase),1),8),round(var(--releases),1) - round(var(--lastCount),1));
+--ups:max(0,max(var(--rawUps),clamp(0,round(var(--release),1) - round(var(--lastRelease),1),1)) - var(--spaceUp));
+--edge:min(1,var(--ups));
 --lead:mod(var(--pr) - 1,8);
 --repeat:calc(var(--fresh)*max(0,1 - abs(var(--lead) - var(--digit0)))*min(1,round(var(--chord),1)));
 --previousMask:round(var(--chord),1);"""
@@ -263,7 +285,7 @@ def keyboard(regs):
 --tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--alreadyHeld))*(1 - round(var(--retired),1)));
 --drop:max(0,max(var(--ups),var(--edge)) - max(var(--tap),var(--swap),round(var(--retired),1)));
 --reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
---fast:clamp(0,round(var(--cadence),1) - 1,1);
+--fast:clamp(0,round(max(var(--cadence),var(--lastCadence)),1) - 1,1);
 --batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
 --confirm:calc(var(--repeat)*var(--fast)*var(--down)*max(round(var(--candidate),1),round(var(--pending),1)*var(--batchRepeat)));
 --remove:max(var(--drop) + var(--reassert),var(--confirm)*(1 + round(var(--candidate),1)));
@@ -375,7 +397,7 @@ def doors(level, regs):
 --near{i}:clamp(0,98 - hypot(max(0,{l} - var(--px),var(--px) - {r}),max(0,{t} - var(--py),var(--py) - {b})),1);
 --inside{i}:clamp(0,min(var(--newX) - {l - 14},{r + 14} - var(--newX),var(--newY) - {t - 14},{b + 14} - var(--newY)),1);
 --open{i}:clamp(0,round(var(--lift{i}),1) - 55,1);
---request{i}:calc(var(--near{i})*var(--use)*var(--fresh)*var(--playing));
+--request{i}:calc(var(--near{i})*max(var(--use)*var(--fresh),var(--spaceUp),var(--space))*var(--playing)*(1 - var(--map)));
 --target{i}:max(var(--request{i}),min(1,round(var(--wait{i}),1)));
 """)
         regs.add(
@@ -653,6 +675,12 @@ def build():
     # Compute shared values once, instead of expanding the entire CSS
     # expression tree into every combat, movement and rendering rule.
     derived = [
+        "map",
+        "special",
+        "spaceUp",
+        "space",
+        "rawUps",
+        "lostFocus",
         "use",
         "packet",
         "p1",
