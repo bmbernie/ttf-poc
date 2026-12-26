@@ -35,47 +35,117 @@ def contour(pen, points):
 
 
 def prep():
-    # Sine in Q12, with extra entries for phase offsets. The VM reads this
-    # table at the current size. There are no per-frame point positions.
+    # Storage layout:
+    #   S[0..255]   = round(4096 * sin(tau * i / 128)) (expanded from 31 quarter-wave deltas)
+    #   S[256..259] = cos(yaw), sin(yaw), cos(pitch), sin(pitch) for 128..255 ppem
+    #   S[260]      = point index cursor during cloud glyph execution
+    #   S[261]      = 1 when 128 <= vertical MPPEM < 256 (knot active), else 0
+    #   S[262]      = 1 when 80 <= vertical MPPEM < 144 (strip active), else 0
+    #   S[263]      = (MPPEM - 80) * 2 for strips
+    #   S[264]      = 30080 * 64 = 1,925,120 (numerator for single-DIV perspective)
+    sines = [round(4096 * sin(tau * i / STEPS)) for i in range(33)]
+    deltas = [sines[i] - sines[i - 1] for i in range(1, 32)]
     return program(
-        [f"PUSH[] {i} {round(4096 * sin(tau * i / STEPS))} WS[]" for i in range(256)]
+        [
+            "SVTCA[0]",
+            "PUSH[] 261 0 WS[] PUSH[] 262 0 WS[]",
+            "MPPEM[] PUSH[] 80 GTEQ[] MPPEM[] PUSH[] 256 LT[] AND[] IF[]",
+            "PUSH[] 0 0 WS[] PUSH[] 64 0 WS[] PUSH[] 128 0 WS[] PUSH[] 192 0 WS[]",
+            "PUSH[] 32 4096 WS[] PUSH[] 96 -4096 WS[] PUSH[] 160 4096 WS[] PUSH[] 224 -4096 WS[]",
+            "PUSH[] "
+            + " ".join(map(str, reversed(deltas)))
+            + " 1 0 31 3 LOOPCALL[] POP[] POP[]",
+            "MPPEM[] PUSH[] 128 GTEQ[] IF[]",
+            "PUSH[] 261 1 WS[]",
+            "PUSH[] 264 30080 4096 MUL[] WS[]",
+            "MPPEM[] PUSH[] 128 SUB[]",
+            "PUSH[] 256 PUSH[] 2 CINDEX[] PUSH[] 32 ADD[] RS[] WS[]",
+            "DUP[] RS[] DUP[] PUSH[] 257 SWAP[] WS[]",
+            "PUSH[] 20 MUL[] PUSH[] 4096 DIV[] PUSH[] 128 ADD[]",
+            "PUSH[] 258 PUSH[] 2 CINDEX[] PUSH[] 32 ADD[] RS[] WS[]",
+            "PUSH[] 259 SWAP[] RS[] WS[] POP[]",
+            "EIF[]",
+            "MPPEM[] PUSH[] 144 LT[] IF[]",
+            "PUSH[] 262 1 WS[]",
+            "PUSH[] 263 MPPEM[] PUSH[] 80 SUB[] DUP[] ADD[] WS[]",
+            "EIF[]",
+            "EIF[]",
+        ]
     )
 
 
-def multiply(a, b):
-    # Multiply a 26.6 coordinate by a Q12 coefficient via the VM's 26.6 MUL.
-    return f"PUSH[] {a} RS[] PUSH[] {b} RS[] MUL[] PUSH[] 4096 DIV[]"
+def _project_one(k):
+    # Consume (x, y, z) on stack in 26.6 px, rotate by S[256..259], project
+    # with a single DIV via S[264], and place diamond points p+4k .. p+4k+3.
+    p_load = "PUSH[] 260 RS[]" if k == 0 else f"PUSH[] 260 RS[] PUSH[] {4 * k} ADD[]"
+    return [
+        "PUSH[] 3 CINDEX[] PUSH[] 256 RS[] MUL[] PUSH[] 2 CINDEX[] PUSH[] 257 RS[] MUL[] SUB[] PUSH[] 1 MUL[]",
+        "PUSH[] 4 MINDEX[] PUSH[] 257 RS[] MUL[] PUSH[] 3 MINDEX[] PUSH[] 256 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
+        "PUSH[] 3 CINDEX[] PUSH[] 258 RS[] MUL[] PUSH[] 2 CINDEX[] PUSH[] 259 RS[] MUL[] SUB[] PUSH[] 1 MUL[]",
+        "PUSH[] 4 MINDEX[] PUSH[] 259 RS[] MUL[] PUSH[] 3 MINDEX[] PUSH[] 258 RS[] MUL[] ADD[] PUSH[] 1 MUL[]",
+        "PUSH[] 30080 ADD[] PUSH[] 264 RS[] SWAP[] DIV[]",
+        "DUP[] PUSH[] 156 MUL[] PUSH[] 1 MUL[] SWAP[]",
+        f"DUP[] PUSH[] 4 MINDEX[] MUL[] PUSH[] 1 MUL[] PUSH[] {HEIGHT // 2 * 64} ADD[] SWAP[]",
+        f"PUSH[] 4 MINDEX[] MUL[] PUSH[] 1 MUL[] PUSH[] {WIDTH // 2 * 64} ADD[]",
+        f"SVTCA[1] {p_load}",
+        "DUP[] PUSH[] 3 CINDEX[] PUSH[] 6 CINDEX[] SUB[] SCFS[]",
+        "PUSH[] 1 ADD[] DUP[] PUSH[] 3 CINDEX[] SCFS[]",
+        "PUSH[] 1 ADD[] DUP[] PUSH[] 3 CINDEX[] PUSH[] 6 CINDEX[] ADD[] SCFS[]",
+        "PUSH[] 1 ADD[] DUP[] PUSH[] 3 CINDEX[] SCFS[]",
+        "SWAP[] POP[] SVTCA[0]",
+        "DUP[] PUSH[] 3 CINDEX[] PUSH[] 5 CINDEX[] SUB[] SCFS[]",
+        "PUSH[] 1 SUB[] DUP[] PUSH[] 3 CINDEX[] SCFS[]",
+        "PUSH[] 1 SUB[] DUP[] PUSH[] 3 CINDEX[] PUSH[] 5 CINDEX[] ADD[] SCFS[]",
+        "PUSH[] 1 SUB[] SWAP[] SCFS[] POP[]",
+    ]
 
 
 def projector():
-    # CALL 0 consumes a diamond's first index and its unrotated XYZ centre.
-    # Cells 256..259 are cos/sin of yaw and pitch. 260..270 are scratch.
-    lines = ["PUSH[] 0 FDEF[]"]
-    for cell in (263, 262, 261, 260):
-        lines.append(f"PUSH[] {cell} SWAP[] WS[]")
-    for dest, a, b, c, d, op in [
-        (264, 261, 256, 263, 257, "SUB"),  # horizontal
-        (265, 261, 257, 263, 256, "ADD"),  # intermediate depth
-        (266, 262, 258, 265, 259, "SUB"),  # vertical
-        (267, 262, 259, 265, 258, "ADD"),  # rotated depth
-    ]:
-        lines.append(f"PUSH[] {dest} {multiply(a, b)} {multiply(c, d)} {op}[] WS[]")
-    lines.append("PUSH[] 267 DUP[] RS[] PUSH[] 30080 ADD[] WS[]")  # camera 470 px away
-    for coord, dest, offset in [(264, 268, WIDTH // 2), (266, 269, HEIGHT // 2)]:
-        lines.append(
-            f"PUSH[] {dest} {coord} RS[] PUSH[] 30080 MUL[] PUSH[] 267 RS[] DIV[] PUSH[] {offset * 64} ADD[] WS[]"
-        )
-    lines.append("PUSH[] 270 156 30080 MUL[] PUSH[] 267 RS[] DIV[] WS[]")
-    for axis, cell, offsets in [(1, 268, (-1, 0, 1, 0)), (0, 269, (0, 1, 0, -1))]:
-        lines.append(f"SVTCA[{axis}]")
-        for j, direction in enumerate(offsets):
-            lines.append(f"PUSH[] 260 RS[] PUSH[] {j} ADD[] PUSH[] {cell} RS[]")
-            if direction:
-                lines.append(
-                    "PUSH[] 270 RS[] " + ("ADD[]" if direction > 0 else "SUB[]")
-                )
-            lines.append("SCFS[]")
-    return program(lines + ["ENDF[]"])
+    unroll = 8
+    return program(
+        [
+            # FDEF 0: project 8 consecutive dots (straight-line, no LOOPCALL cap)
+            "PUSH[] 0 FDEF[]",
+            *[line for k in range(unroll) for line in _project_one(k)],
+            f"PUSH[] 260 DUP[] RS[] PUSH[] {4 * unroll} ADD[] WS[]",
+            "ENDF[]",
+            # FDEF 1: vertical-only twisting prism slice; stack: (column, phase)
+            "PUSH[] 1 FDEF[]",
+            "PUSH[] 262 RS[] IF[] SVTCA[0]",
+            "SWAP[] PUSH[] 263 RS[] ADD[] RS[]",
+            "DUP[] PUSH[] 18 MUL[] PUSH[] 4864 ADD[]",
+            "SWAP[] PUSH[] 14 MUL[] PUSH[] 4096 DIV[]",
+            "ROLL[] ADD[] PUSH[] 263 RS[] ADD[]",
+            "DUP[] PUSH[] 0 LT[] IF[] PUSH[] 128 ADD[] EIF[]",
+            "DUP[] PUSH[] 128 GTEQ[] IF[] PUSH[] 128 SUB[] EIF[]",
+            "DUP[] RS[] PUSH[] 54 MUL[] PUSH[] 3 CINDEX[] ADD[]",
+            "SWAP[] PUSH[] 32 ADD[] RS[] PUSH[] 54 MUL[] ROLL[] ADD[]",
+            "DUP[] PUSH[] 3 CINDEX[] LT[] IF[] POP[] DUP[] EIF[]",
+            "PUSH[] 1 PUSH[] 2 CINDEX[] SCFS[]",
+            "PUSH[] 2 SWAP[] SCFS[]",
+            "PUSH[] 0 PUSH[] 2 CINDEX[] SCFS[]",
+            "PUSH[] 3 SWAP[] SCFS[]",
+            "ELSE[] POP[] POP[] EIF[] ENDF[]",
+            # FDEF 2: project 1 dot (remainder when count % 8 != 0)
+            "PUSH[] 2 FDEF[]",
+            *_project_one(0),
+            "PUSH[] 260 DUP[] RS[] PUSH[] 4 ADD[] WS[]",
+            "ENDF[]",
+            # FDEF 3: quarter-wave expansion step for 256-entry Q12 sine table
+            "PUSH[] 3 FDEF[]",
+            "ROLL[] ADD[]",
+            "PUSH[] 2 CINDEX[] PUSH[] 2 CINDEX[] WS[]",
+            "PUSH[] 64 PUSH[] 3 CINDEX[] SUB[] PUSH[] 2 CINDEX[] WS[]",
+            "PUSH[] 64 PUSH[] 3 CINDEX[] ADD[] PUSH[] 2 CINDEX[] NEG[] WS[]",
+            "PUSH[] 128 PUSH[] 3 CINDEX[] SUB[] PUSH[] 2 CINDEX[] NEG[] WS[]",
+            "PUSH[] 128 PUSH[] 3 CINDEX[] ADD[] PUSH[] 2 CINDEX[] WS[]",
+            "PUSH[] 192 PUSH[] 3 CINDEX[] SUB[] PUSH[] 2 CINDEX[] WS[]",
+            "PUSH[] 192 PUSH[] 3 CINDEX[] ADD[] PUSH[] 2 CINDEX[] NEG[] WS[]",
+            "PUSH[] 256 PUSH[] 3 CINDEX[] SUB[] PUSH[] 2 CINDEX[] NEG[] WS[]",
+            "SWAP[] PUSH[] 1 ADD[] SWAP[]",
+            "ENDF[]",
+        ]
+    )
 
 
 def curve(t):
@@ -115,57 +185,39 @@ def knot(rings):
 
 def cloud_glyph(points):
     pen = TTGlyphPen(None)
-    lines = ["SVTCA[0] MPPEM[] PUSH[] 128 GTEQ[] MPPEM[] PUSH[] 256 LT[] AND[] IF[]"]
-    # For each orientation coefficient, index the sine table using MPPEM.
-    for dest, phase in enumerate((32, 0, 32, 0), 256):
-        lines.append(f"PUSH[] {dest} MPPEM[] PUSH[] 128 SUB[]")
-        if dest >= 258:
-            # A sinusoidal pitch excursion of 20/128 of a turn.
-            lines.append("RS[] PUSH[] 20 MUL[] PUSH[] 4096 DIV[] PUSH[] 128 ADD[]")
-        lines.append(f"PUSH[] {phase} ADD[] RS[] WS[]")
-    for i, (x, y, z) in enumerate(points):
+    for x, y, z in points:
         px, py = (
             round(WIDTH / 2 + x * 470 / (470 + z)),
             round(HEIGHT / 2 + y * 470 / (470 + z)),
         )
         contour(pen, [(px - 2, py), (px, py + 2), (px + 2, py), (px, py - 2)])
-        lines.append(
-            f"PUSH[] {4 * i} {round(64 * x)} {round(64 * y)} {round(64 * z)} 0 CALL[]"
-        )
+    # Orientation coefficients live in S[256..259], computed once per size in prep.
+    lines = ["PUSH[] 261 RS[] IF[] PUSH[] 260 0 WS[]"]
+    for start in range(0, len(points), 16):
+        chunk = points[start : start + 16]
+        flat = [
+            v
+            for x, y, z in reversed(chunk)
+            for v in (round(64 * x), round(64 * y), round(64 * z))
+        ]
+        lines.append("PUSH[] " + " ".join(map(str, flat)))
+        q, rem = divmod(len(chunk), 8)
+        for _ in range(q):
+            lines.append("PUSH[] 0 CALL[]")
+        for _ in range(rem):
+            lines.append("PUSH[] 2 CALL[]")
     glyph = pen.glyph()
     glyph.program = program(lines + ["EIF[]"])
     return glyph
 
 
 def strip(column, face):
-    # A vertical slice through a twisting square prism. Cull the two
-    # back-facing sides by collapsing their rectangles to zero height.
+    # A vertical slice through a twisting square prism; logic lives in FDEF 1.
     pen = TTGlyphPen(None)
     contour(pen, [(0, 44), (0, 90), (13, 90), (13, 44)])
     phase = (column * 2 + 32 * face) % 128
-    lines = [
-        "SVTCA[0] MPPEM[] PUSH[] 80 GTEQ[] MPPEM[] PUSH[] 144 LT[] AND[] IF[]",
-        "PUSH[] 256 MPPEM[] PUSH[] 80 SUB[] DUP[] ADD[] WS[]",
-        f"PUSH[] 257 256 RS[] PUSH[] {column} ADD[] RS[] WS[]",
-        # Centre line and rotating face angle with a travelling twist.
-        "PUSH[] 258 257 RS[] PUSH[] 18 MUL[] PUSH[] 4864 ADD[] WS[]",
-        f"PUSH[] 259 256 RS[] PUSH[] {phase} ADD[] PUSH[] 257 RS[] PUSH[] 14 MUL[] PUSH[] 4096 DIV[] ADD[]",
-        "DUP[] PUSH[] 0 LT[] IF[] PUSH[] 128 ADD[] EIF[]",
-        "DUP[] PUSH[] 128 GTEQ[] IF[] PUSH[] 128 SUB[] EIF[] WS[]",
-    ]
-    for dest, phase in [(260, 0), (261, 32)]:
-        lines.append(
-            f"PUSH[] {dest} 259 RS[] PUSH[] {phase} ADD[] RS[] PUSH[] 54 MUL[] PUSH[] 258 RS[] ADD[] WS[]"
-        )
-    lines.extend(
-        [
-            "PUSH[] 260 RS[] PUSH[] 261 RS[] GT[] IF[] PUSH[] 261 260 RS[] WS[] EIF[]",
-            "PUSH[] 0 260 RS[] SCFS[] PUSH[] 1 261 RS[] SCFS[]",
-            "PUSH[] 2 261 RS[] SCFS[] PUSH[] 3 260 RS[] SCFS[] EIF[]",
-        ]
-    )
     glyph = pen.glyph()
-    glyph.program = program(lines)
+    glyph.program = program([f"PUSH[] {column} {phase} 1 CALL[]"])
     return glyph
 
 
@@ -217,15 +269,27 @@ def build(path=FONT, rings=144, chunks=1):
         }
     )
     fb.setupOS2(sTypoAscender=128, sTypoDescender=0, usWinAscent=128, usWinDescent=0)
-    fb.setupPost()
+    fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
-    for tag, code in [("prep", prep()), ("fpgm", projector())]:
+    prep_prog = prep()
+    fpgm_prog = projector()
+    for tag, code in [("prep", prep_prog), ("fpgm", fpgm_prog)]:
         fb.font[tag] = newTable(tag)
         fb.font[tag].program = code
+    gasp = newTable("gasp")
+    gasp.version = 1
+    gasp.gaspRange = {0xFFFF: 0x000F}
+    fb.font["gasp"] = gasp
     m = fb.font["maxp"]
-    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 271, 24, 1
+    m.maxStorage, m.maxStackElements, m.maxFunctionDefs = 265, 80, 4
     m.maxSizeOfInstructions = max(
-        len(g.program.getBytecode()) for g in glyphs.values() if hasattr(g, "program")
+        len(prep_prog.getBytecode()),
+        len(fpgm_prog.getBytecode()),
+        *(
+            len(g.program.getBytecode())
+            for g in glyphs.values()
+            if hasattr(g, "program")
+        ),
     )
     head = fb.font["head"]
     head.flags |= 4

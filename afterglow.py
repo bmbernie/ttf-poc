@@ -24,58 +24,61 @@ RINGS = 80
 FIRST = 0xE000
 AXES = [
     ("YAWX", 0, 0, 1, "Horizontal contraction"),
-    ("YAWZ", -1, 0, 1, "Horizontal depth"),
+    ("YAWZ", -1, -1, 1, "Horizontal depth"),
     ("PITY", 0, 0, 1, "Vertical contraction"),
-    ("PITX", -1, 0, 1, "Vertical shear"),
-    ("PITZ", -1, 0, 1, "Vertical depth"),
+    ("PITX", -1, -1, 1, "Vertical shear"),
+    ("PITZ", -1, -1, 1, "Vertical depth"),
     ("TWST", 0, 0, 1, "Twist"),
-    ("WAVE", -1, 0, 1, "Body wave"),
-    ("BEAT", -1, 0, 1, "Tail beat"),
+    ("WAVE", -1, -1, 1, "Body wave"),
+    ("BEAT", -1, -1, 1, "Tail beat"),
 ]
 
 
-def particle_layer(points):
-    # One touched point per diamond. IUP translates the other three. Each
-    # axis is one term of a two-axis orthographic rotation, not a frame.
-    pen = TTGlyphPen(None)
+def particle_layer(glyphs, points):
+    # Composite references to a (256, 256)-centred diamond let offsets stay
+    # compact and require one variation delta per dot with no IUP point list.
+    # Symmetric axes use full-span (-1, -1, 1) regions so each needs one tuple.
+    pen = TTGlyphPen(glyphs)
     for x, y, z in points:
-        a, b = 256 + x, 256 + y
-        contour(pen, [(a - 3, b), (a, b + 3), (a + 3, b), (a, b - 3)])
-    variations = []
-    for tag, low, _, _, _ in AXES[:5]:
-        for sign in [1, -1] if low else [1]:
-            deltas = []
-            for x, y, z in points:
-                dx, dy = {
-                    "YAWX": (-2 * x, 0),
-                    "YAWZ": (z, 0),
-                    "PITY": (0, -y),
-                    "PITX": (0, x),
-                    "PITZ": (0, z),
-                }[tag]
-                deltas.extend([(sign * dx, sign * dy), None, None, None])
-            variations.append(
-                TupleVariation(
-                    {tag: (min(0, sign), sign, max(0, sign))}, deltas + [None] * 4
-                )
-            )
+        pen.addComponent("dot3", (1, 0, 0, 1, x - z, y - x - z))
+    variations = [
+        TupleVariation({"YAWX": (0, 1, 1)}, [(-2 * x, 0) for x, y, z in points] + [(0, 0)] * 4),
+        TupleVariation({"YAWZ": (0, 1, 1)}, [(2 * z, 0) for x, y, z in points] + [(0, 0)] * 4),
+        TupleVariation({"PITY": (0, 1, 1)}, [(0, -y) for x, y, z in points] + [(0, 0)] * 4),
+        TupleVariation({"PITX": (0, 1, 1)}, [(0, 2 * x) for x, y, z in points] + [(0, 0)] * 4),
+        TupleVariation({"PITZ": (0, 1, 1)}, [(0, 2 * z) for x, y, z in points] + [(0, 0)] * 4),
+    ]
     return pen.glyph(), variations
 
 
 def prism_function():
-    # The calling glyph supplies its phase. Cells 0..143 hold sin in Q12.
-    # Convert to 26.6 px, cull the back, and set the two vertical edges.
+    # FDEF 0: calling glyph supplies its phase. S[0..143] hold Q12 sine,
+    # S[144] is the active flag for 80..143 ppem, S[145] is MPPEM - 80.
+    # FDEF 1: quarter-wave expansion step used once per size in prep.
     return program(
         [
-            "PUSH[] 0 FDEF[] SVTCA[0]",
-            "MPPEM[] PUSH[] 80 GTEQ[] MPPEM[] PUSH[] 144 LT[] AND[] IF[]",
-            "MPPEM[] ADD[] PUSH[] 80 SUB[] PUSH[] 144 SWAP[] WS[]",
-            "PUSH[] 145 144 RS[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[] WS[]",
-            "PUSH[] 146 144 RS[] PUSH[] 16 ADD[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[] WS[]",
-            "PUSH[] 145 RS[] PUSH[] 146 RS[] GT[] IF[] PUSH[] 146 145 RS[] WS[] EIF[]",
-            "PUSH[] 0 145 RS[] SCFS[] PUSH[] 1 146 RS[] SCFS[]",
-            "PUSH[] 2 146 RS[] SCFS[] PUSH[] 3 145 RS[] SCFS[]",
+            "PUSH[] 0 FDEF[]",
+            "PUSH[] 144 RS[] IF[] SVTCA[0]",
+            "PUSH[] 145 RS[] ADD[]",
+            "DUP[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[]",
+            "SWAP[] PUSH[] 16 ADD[] RS[] PUSH[] 68 MUL[] PUSH[] 5120 ADD[]",
+            "DUP[] PUSH[] 3 CINDEX[] LT[] IF[] POP[] DUP[] EIF[]",
+            "PUSH[] 1 PUSH[] 2 CINDEX[] SCFS[]",
+            "PUSH[] 2 SWAP[] SCFS[]",
+            "PUSH[] 0 PUSH[] 2 CINDEX[] SCFS[]",
+            "PUSH[] 3 SWAP[] SCFS[]",
             "ELSE[] POP[] EIF[] ENDF[]",
+            "PUSH[] 1 FDEF[]",
+            "DUP[] PUSH[] 3 CINDEX[] WS[]",
+            "PUSH[] 32 PUSH[] 2 CINDEX[] SUB[] PUSH[] 3 CINDEX[] WS[]",
+            "PUSH[] 32 PUSH[] 2 CINDEX[] ADD[] PUSH[] 3 CINDEX[] NEG[] WS[]",
+            "PUSH[] 64 PUSH[] 2 CINDEX[] SUB[] PUSH[] 3 CINDEX[] NEG[] WS[]",
+            "PUSH[] 64 PUSH[] 2 CINDEX[] ADD[] PUSH[] 3 CINDEX[] WS[]",
+            "PUSH[] 96 PUSH[] 2 CINDEX[] SUB[] PUSH[] 3 CINDEX[] WS[]",
+            "PUSH[] 96 PUSH[] 2 CINDEX[] ADD[] PUSH[] 3 CINDEX[] NEG[] WS[]",
+            "PUSH[] 128 PUSH[] 2 CINDEX[] SUB[] PUSH[] 3 CINDEX[] NEG[] WS[]",
+            "PUSH[] 128 PUSH[] 2 CINDEX[] ADD[] PUSH[] 3 CINDEX[] WS[]",
+            "SWAP[] POP[] PUSH[] 1 ADD[] ENDF[]",
         ]
     )
 
@@ -115,7 +118,7 @@ def prism_glyph(phase):
         changes = [
             (dx, new - old) for dx, old, new in zip((0, 0, dw, dw), base, coords(frame))
         ]
-        variations.append(TupleVariation({"TWST": support}, changes + [None] * 4))
+        variations.append(TupleVariation({"TWST": support}, changes + [(0, 0)] * 4))
     return glyph, variations
 
 
@@ -399,11 +402,14 @@ def build():
     for char, glyph in orca().items():
         glyphs[char] = glyph
         cmap[ord(char)] = char
+    dot3 = TTGlyphPen(None)
+    contour(dot3, [(253, 256), (256, 259), (259, 256), (256, 253)])
+    glyphs["dot3"] = dot3.glyph()
     variations = {k: [] for k in glyphs}
     for name, cloud in zip("ABC", knot(RINGS)):
         cmap[ord(name)] = name
         glyphs[name], variations[name] = particle_layer(
-            [tuple(round(c) for c in p) for p in cloud]
+            glyphs, [tuple(round(c) for c in p) for p in cloud]
         )
     add_cloud(glyphs, cmap, variations)
     for phase in range(QUARTER):
@@ -414,10 +420,15 @@ def build():
     fb.setupGlyphOrder(list(glyphs))
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
+    for name, g in glyphs.items():
+        if g.isComposite():
+            fb.font["glyf"][name].recalcBounds(fb.font["glyf"])
     fb.setupHorizontalMetrics(
         {
             k: (
-                advance
+                0
+                if k in ("dot3", "diamond")
+                else advance
                 if k == "title"
                 else 128
                 if k.startswith("p")
@@ -440,23 +451,33 @@ def build():
         }
     )
     fb.setupOS2(sTypoAscender=512, sTypoDescender=0, usWinAscent=512, usWinDescent=0)
-    fb.setupPost()
+    fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
     fb.setupFvar(AXES, [])
     fb.setupGvar(variations)
+    sines = [round(4096 * sin(tau * i / PHASES)) for i in range(QUARTER)]
     prep = program(
-        [f"PUSH[] {i} {round(4096 * sin(tau * i / 64))} WS[]" for i in range(144)]
+        [
+            "SVTCA[0] PUSH[] 144 0 WS[]",
+            "MPPEM[] PUSH[] 80 GTEQ[] MPPEM[] PUSH[] 144 LT[] AND[] IF[]",
+            "PUSH[] 144 1 WS[] PUSH[] 145 MPPEM[] PUSH[] 80 SUB[] WS[]",
+            "PUSH[] 0 0 WS[] PUSH[] 32 0 WS[] PUSH[] 64 0 WS[] PUSH[] 96 0 WS[] PUSH[] 128 0 WS[]",
+            "PUSH[] 16 4096 WS[] PUSH[] 48 -4096 WS[] PUSH[] 80 4096 WS[] PUSH[] 112 -4096 WS[]",
+            "PUSH[] " + " ".join(map(str, reversed(sines[1:]))) + " 1 15 1 LOOPCALL[] POP[]",
+            "EIF[]",
+        ]
     )
-    for tag, prog in [("fpgm", prism_function()), ("prep", prep)]:
+    fpgm = prism_function()
+    for tag, prog in [("fpgm", fpgm), ("prep", prep)]:
         fb.font[tag] = newTable(tag)
         fb.font[tag].program = prog
+    gasp = newTable("gasp")
+    gasp.version = 1
+    gasp.gaspRange = {0xFFFF: 0x000F}
+    fb.font["gasp"] = gasp
     m = fb.font["maxp"]
-    m.maxStorage, m.maxFunctionDefs, m.maxStackElements, m.maxSizeOfInstructions = (
-        147,
-        1,
-        16,
-        4,
-    )
+    m.maxStorage, m.maxFunctionDefs, m.maxStackElements = 146, 2, 24
+    m.maxSizeOfInstructions = max(len(fpgm.getBytecode()), len(prep.getBytecode()), 4)
     head = fb.font["head"]
     head.flags |= 4
     head.created = head.modified = build_timestamp()

@@ -130,36 +130,39 @@ def stroke(x):
 
 
 def add_cloud(glyphs, cmap, variations):
-    # Reuse one tiny diamond outline for every point. Composite glyphs
-    # need just one variation delta per dot, independent of outline detail.
+    # Reuse one tiny (256, 256)-centred diamond outline so component offsets stay
+    # near zero (8-bit encoding where possible) and symmetric axes use one tuple.
     dot = TTGlyphPen(None)
-    dot.moveTo((-2, 0))
-    for p in [(0, 2), (2, 0), (0, -2)]:
+    dot.moveTo((254, 256))
+    for p in [(256, 258), (258, 256), (256, 254)]:
         dot.lineTo(p)
     dot.closePath()
     glyphs["diamond"] = dot.glyph()
     variations["diamond"] = []
     for key, points in surfaces().items():
+        strokes = [stroke(x) for x, y, z in points]
+        axis_deltas = {
+            "YAWZ": [(2 * z, 0) for x, y, z in points],
+            "PITZ": [(0, 2 * z) for x, y, z in points],
+            "WAVE": [(0, 2 * a) for a, b in strokes],
+            "BEAT": [(0, 2 * b) for a, b in strokes],
+        }
+        active = {
+            ax: d for ax, d in axis_deltas.items() if any(dx or dy for dx, dy in d)
+        }
         pen = TTGlyphPen(glyphs)
-        for x, y, z in points:
-            pen.addComponent("diamond", (1, 0, 0, 1, 256 + x, 256 + y))
+        for (x, y, z), (a, b) in zip(points, strokes):
+            bx = x - (z if "YAWZ" in active else 0)
+            by = (
+                y
+                - (z if "PITZ" in active else 0)
+                - (a if "WAVE" in active else 0)
+                - (b if "BEAT" in active else 0)
+            )
+            pen.addComponent("diamond", (1, 0, 0, 1, bx, by))
         glyphs[key] = pen.glyph()
         cmap[ord(key)] = key
-        variations[key] = []
-        for axis in ("YAWZ", "PITZ", "WAVE", "BEAT"):
-            for sign in (-1, 1):
-                deltas = []
-                for x, y, z in points:
-                    a, b = stroke(x)
-                    dx, dy = {
-                        "YAWZ": (z, 0),
-                        "PITZ": (0, z),
-                        "WAVE": (0, a),
-                        "BEAT": (0, b),
-                    }[axis]
-                    deltas.append((sign * dx, sign * dy))
-                if any(dx or dy for dx, dy in deltas):
-                    region = (min(0, sign), sign, max(0, sign))
-                    variations[key].append(
-                        TupleVariation({axis: region}, deltas + [None] * 4)
-                    )
+        variations[key] = [
+            TupleVariation({ax: (0, 1, 1)}, d + [(0, 0)] * 4)
+            for ax, d in active.items()
+        ]
