@@ -75,7 +75,7 @@ Space pauses playback and Esc closes the player. Changing the FPS target also ch
 
 ## Afterglow · 64K intro
 
-Save [afterglow.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/afterglow.html) and open it in a modern browser. This one file contains a silent 40-second loop, controls and a compressed copy of [Afterglow.ttf](Afterglow.ttf). It works offline without JavaScript, WebAssembly, canvas or recorded frames. Use **Auto** for the full sequence, a numbered chapter to loop an effect, or the pause control to freeze playback.
+Save [afterglow.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/afterglow.html) and open it in a modern browser. This one file contains a silent 48-second loop, controls and a compressed copy of [Afterglow.ttf](Afterglow.ttf). It works offline without JavaScript, WebAssembly, canvas or recorded frames. Use **Auto** for the full sequence, a numbered chapter to loop an effect, or the pause control to freeze playback.
 
 | Time | Scene | How it works |
 | --- | --- | --- |
@@ -83,7 +83,8 @@ Save [afterglow.html](https://raw.githubusercontent.com/bmbernie/ttf-poc/master/
 | 8–16 s | Trefoil | Three glyphs contain 960 particles. CSS supplies five coefficients of a rotation matrix to the variable font, which projects the points onto the screen. |
 | 16–24 s | Helix | A shared TrueType function reads the pixel size and projects two corners of each strip. A sixth variation axis supplies approximate motion if the browser skips hinting. |
 | 24–32 s | Tunnel | CSS staggers 20 instances of a single segmented ring glyph along a curved path. |
-| 32–40 s | Credits | The sunset returns with a masked text scroll. |
+| 32–40 s | Orca | The font projects two sides of a swimming orca from one set of 3D points. Two variation axes send a wave from the body to the flukes as the orca turns. |
+| 40–48 s | Credits | The sunset returns with a masked text scroll. |
 
 The intro needs CSS typed custom properties, trigonometric functions and variable fonts. The ribbon can look different depending on renderer, zoom and display scaling. Seeing it move alone does not establish that hinting ran.
 

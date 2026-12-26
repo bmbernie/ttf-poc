@@ -13,10 +13,12 @@ from fontTools.ttLib.tables.TupleVariation import TupleVariation
 
 from build import build_timestamp
 from orbit_font import contour, knot, program
+from orca_cloud import add_cloud
 
 ROOT = Path(__file__).resolve().parent
 SIZE = 65536
 PHASES = 64
+QUARTER = PHASES // 4
 SAMPLES = 10
 RINGS = 80
 FIRST = 0xE000
@@ -27,6 +29,8 @@ AXES = [
     ("PITX", -1, 0, 1, "Vertical shear"),
     ("PITZ", -1, 0, 1, "Vertical depth"),
     ("TWST", 0, 0, 1, "Twist"),
+    ("WAVE", -1, 0, 1, "Body wave"),
+    ("BEAT", -1, 0, 1, "Tail beat"),
 ]
 
 
@@ -401,7 +405,8 @@ def build():
         glyphs[name], variations[name] = particle_layer(
             [tuple(round(c) for c in p) for p in cloud]
         )
-    for phase in range(PHASES):
+    add_cloud(glyphs, cmap, variations)
+    for phase in range(QUARTER):
         name = f"p{phase}"
         cmap[FIRST + phase] = name
         glyphs[name], variations[name] = prism_glyph(phase)
@@ -464,8 +469,12 @@ def build():
 
 
 def ribbon():
+    # Each 16-column block repeats the same glyphs a quarter turn later.
+    block = "".join(chr(FIRST + x) for x in range(QUARTER))
     return "".join(
-        "<i>" + "".join(chr(FIRST + (x + j * 16) % 64) for x in range(80)) + "</i>"
+        "<i>"
+        + "".join(f'<b style="--q:{(x + j) % 4}">{block}</b>' for x in range(5))
+        + "</i>"
         for j in range(4)
     )
 
@@ -481,6 +490,9 @@ def main():
     page = page.replace("{{STARS}}", stars)
     page = page.replace("{{FONT}}", b64encode(packed).decode()).replace(
         "{{RIBBON}}", ribbon()
+    )
+    page = page.replace(
+        "{{BUBBLES}}", "".join(f'<b style="--i:{i}"></b>' for i in range(24))
     )
     page = page.replace(
         "{{PORTALS}}", "".join(f'<i style="--i:{i}">O</i>' for i in range(20))

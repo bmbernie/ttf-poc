@@ -4,23 +4,26 @@ import io
 import os
 import re
 from base64 import b64decode
-from math import cos, sin, tau
+from math import cos, sin, tan, tau
 
 os.environ["FREETYPE_PROPERTIES"] = "truetype:interpreter-version=35"
 
 import freetype as ft
 from fontTools.ttLib import TTFont
 
-from afterglow import FIRST, PHASES, RINGS, ROOT, SIZE, prism_bounds
+from afterglow import FIRST, PHASES, QUARTER, RINGS, ROOT, SIZE, prism_bounds
 from orbit_font import knot
+from orca_cloud import surfaces
 
 
 def check_ribbons(face):
     native = fallback = 0
     for t in range(PHASES):
-        face.set_pixel_sizes(80 + t, 80 + t)
-        face.set_var_design_coords([0, 0, 0, 0, 0, t / PHASES])
         for x in range(PHASES):
+            frame = (t + x - x % QUARTER) % PHASES
+            if x % QUARTER == 0:
+                face.set_pixel_sizes(80 + frame, 80 + frame)
+                face.set_var_design_coords([0, 0, 0, 0, 0, frame / PHASES, 0, 0])
             bottom, top = prism_bounds(x, t)
             for hinting in [True, False]:
                 flags = (
@@ -28,7 +31,7 @@ def check_ribbons(face):
                     if hinting
                     else ft.FT_LOAD_NO_HINTING
                 )
-                face.load_char(FIRST + x, flags)
+                face.load_char(FIRST + x % QUARTER, flags)
                 points = face.glyph.outline.points
                 assert len(points) == 4
                 error = max(
@@ -59,6 +62,8 @@ def check_knot(face):
                 1 - cos(pitch),
                 -sin(yaw) * sin(pitch),
                 -cos(yaw) * sin(pitch),
+                0,
+                0,
                 0,
             ]
         )
@@ -104,6 +109,42 @@ def check_orca(face):
     print("Orca: all three poses fit the viewport and both markings.")
 
 
+def check_cloud(face):
+    """Compare both sides of the composite glyphs to a travelling sine wave."""
+    clouds = surfaces()
+    face.set_pixel_sizes(512, 512)
+    worst = 0
+    count = 0
+    for frame in range(48):
+        a = tau * frame / 48
+        yaw = tan(tau / 10 * sin(a - tau / 24))
+        bank = tan(tau / 360 * (-16 + 9 * sin(2 * a)))
+        for side, keys in ((1, "LJDEGFI"), (-1, "LIDEF")):
+            face.set_var_design_coords(
+                [0, side * yaw, 0, 0, side * bank, 0, sin(3 * a), -cos(3 * a)]
+            )
+            for key in keys:
+                face.load_char(key, ft.FT_LOAD_NO_HINTING)
+                points = face.glyph.outline.points
+                assert len(points) == 4 * len(clouds[key])
+                if frame == 0:
+                    count += len(clouds[key])
+                for (x, y, z), (_, v), (u, _) in zip(
+                    clouds[key], points[::4], points[1::4], strict=True
+                ):
+                    t = max(0, (74 - x) / 315)
+                    expected_x = 256 + x + side * z * yaw
+                    expected_y = (
+                        256 + y + side * z * bank + 55 * t * t * sin(3 * a - 3.5 * t)
+                    )
+                    worst = max(
+                        worst, abs(u / 64 - expected_x), abs(v / 64 - expected_y)
+                    )
+    print(f"Swimming orca: {count} dots x 48 poses, max error {worst:.3f} design units")
+    # Stroke coefficients and component offsets both round to whole design units.
+    assert worst < 1.3
+
+
 def main():
     page = (ROOT / "afterglow.html").read_bytes()
     raw = (ROOT / "Afterglow.ttf").read_bytes()
@@ -128,6 +169,7 @@ def main():
     check_orca(face)
     check_ribbons(face)
     check_knot(face)
+    check_cloud(face)
     print(f"Standalone HTML {len(page)} bytes. No external assets.")
 
 
