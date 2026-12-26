@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
+<title>Hangar / Live</title>
+<style>
+@font-face{font-family:Engine;src:url(data:font/woff;base64,{{MACHINE}})}
+
+*{box-sizing:border-box}
+body{margin:0;background:#111;color:white;overflow:hidden;font:16px monospace}
+{{REGS}}
+main{
+--key:round(var(--cmd)/100,1);
+--run:calc(min(1,abs(var(--key) - 4)) - min(1,abs(var(--key) - 2)));
+--turn:calc(min(1,abs(var(--key) - 3)) - min(1,abs(var(--key) - 5)));
+--side:calc(min(1,abs(var(--key) - 7)) - min(1,abs(var(--key) - 8)));
+--yaw:calc(round(var(--ang),1)*3deg);
+--ok:clamp(0,round(var(--cell),1),1);
+--px:round(calc(var(--ok)*var(--newX) + (1 - var(--ok))*var(--oldX)),1);
+--py:round(calc(var(--ok)*var(--newY) + (1 - var(--ok))*var(--oldY)),1);
+--pz:round(calc(var(--ok)*var(--cell) + (1 - var(--ok))*var(--oldZ)),1);
+--nx:round(calc(var(--px) + 6*(var(--run)*sin(var(--yaw)) + var(--side)*cos(var(--yaw)))),1);
+--ny:round(calc(var(--py) + 6*(var(--side)*sin(var(--yaw)) - var(--run)*cos(var(--yaw)))),1);
+--gx:round(down,var(--nx)/{{STEP}},1);
+--gy:round(down,var(--ny)/{{STEP}},1);
+width:min(96vw,132vh,1080px);margin:auto
+}
+section{aspect-ratio:8/5;container-type:inline-size;position:relative;display:block;background:linear-gradient(#37323b,#b5907b 43%,#372d2a 44%,#181719)}
+.clip,.cam,.hud{position:absolute;inset:0}
+.clip{bottom:16%;overflow:hidden}
+.cam{perspective:50cqw;transform-style:preserve-3d}
+.world{position:absolute;left:50%;top:50%;transform-style:preserve-3d;transform:translateZ(50cqw) rotateY(var(--yaw)) translate3d(calc(var(--px)*-1px),calc((var(--pz) - 1024 + 41)*1px),calc(-1px*var(--py)))}
+.world *{position:absolute;top:0;left:0;transform-origin:0 0}
+.wall{backface-visibility:hidden;background:#554940}
+.wall:after{content:'';position:absolute;inset:0;background:rgb(0 0 0 / var(--shade))}
+.world b{font:200px/1 Engine}
+.flat{background-image:linear-gradient(#0002 1px,transparent 1px),linear-gradient(90deg,#0002 1px,transparent 1px);background-size:64px 64px}
+.hud{font:62.5cqw/1 Engine;white-space:nowrap}
+label{cursor:crosshair}
+footer:after{counter-reset:xx var(--px) yy var(--py) zz var(--pz) kk var(--key) tt round(var(--clock),1) aa round(var(--ang),1) cc round(var(--cell),1);content:counter(xx)' 'counter(yy)' 'counter(zz)' 'counter(kk)' 'counter(tt)' 'counter(aa)' 'counter(cc)}
+</style>
+<main>{{BUS}}
+<h3>HANGAR / LIVE</h3>
+<label for="keys"><section><div class="clip"><div class="cam"><div class="world">{{WORLD}}</div></div></div><div class="hud">@gun@@hud@@ammo50@@life4@</div></section></label>
+<footer>W S move · A D turn · Q E strafe · X stop &nbsp; </footer>
+</main></html>

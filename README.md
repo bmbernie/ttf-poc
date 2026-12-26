@@ -1,6 +1,14 @@
 # TrueType demos
 
-Experiments in animation and games using TrueType fonts. The HTML demos open locally without JavaScript, a server or font installation. The real-time version of DoomType uses a Windows player.
+Experiments in animation and games using TrueType fonts. The HTML demos open locally without JavaScript, a server or font installation. The full DoomType engine uses a Windows player.
+
+## Hangar Live · real-time browser experiment
+
+With the [Python dependencies](#run-directly-in-python) installed and the shareware `doom1.wad` at the project root, run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local.
+
+Tap **W/S** to walk, **A/D** to turn, **Q/E** to strafe, and **X** to stop. Each key sets a continuous command. Click the view to restore focus. Reload to restart.
+
+This prototype reads the E1M1 BSP and builds a CSS 3D scene. The font's OpenType substitutions implement a clock, command decoding and a grid of collision and floor heights. CSS view timelines feed glyph advances back into the next layout pass. CSS computes motion and perspective. Speed depends on the browser's layout rate. Doors start open. This is a partial browser implementation, separate from the C engine below.
 
 ## Hangar Â· Doom in a browser font
 
