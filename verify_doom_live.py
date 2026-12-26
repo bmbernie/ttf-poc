@@ -168,7 +168,7 @@ def verify_switches(page, start):
 
     # Check real camera movement across both reversal orders, with and
     # without a gap, in the actual level at spawn (not just the key mask).
-    for first, last in ("ad", "da"):
+    for first, last in ("qe", "eq"):
         for overlap, gap in ((False, 0), (True, 0), (False, 105), (True, 105)):
             read = start()
             expect("spawn", 220)
@@ -189,7 +189,7 @@ def verify_switches(page, start):
                 before = expect(label)
                 after = expect(label, 180)
                 delta = (after["ang"] - before["ang"] + 60) % 120 - 60
-                assert delta * (1 if new == "d" else -1) > 0, (label, delta)
+                assert delta * (1 if new == "e" else -1) > 0, (label, delta)
                 assert (before["oldX"], before["oldY"]) != (
                     after["oldX"],
                     after["oldY"],
@@ -412,7 +412,7 @@ def verify_signals(page, start, client):
     print("Passed six repeat bursts interrupted by a release.", flush=True)
 
     # Reproduce the captured "dad" -> "aad" history. When the caret is
-    # before the final D, each new key used to turn right indefinitely.
+    # before the final D, each new key used to repeat the D action.
     read = start()
     for key in "dad":
         hold(key)
@@ -537,24 +537,24 @@ def verify_navigation(page, start):
                 if first:
                     page.keyboard.down(motion)
                     expect("", motion)
-                    page.keyboard.down("d")
+                    page.keyboard.down("e")
                 else:
-                    page.keyboard.down("d")
-                    expect("d")
+                    page.keyboard.down("e")
+                    expect("e")
                     page.keyboard.down(motion)
-                both = expect("d", motion)
-                moving = expect("d", motion)
+                both = expect("e", motion)
+                moving = expect("e", motion)
                 assert (moving["oldY"] - initial["oldY"]) * (
                     1 if motion == "PageDown" else -1
                 ) > 0
                 assert moving["ang"] != both["ang"]
                 if first_up:
                     page.keyboard.up(motion)
-                    expect("d")
-                    expect("d")
-                    page.keyboard.up("d")
+                    expect("e")
+                    expect("e")
+                    page.keyboard.up("e")
                 else:
-                    page.keyboard.up("d")
+                    page.keyboard.up("e")
                     expect("", motion)
                     expect("", motion)
                     page.keyboard.up(motion)
@@ -760,9 +760,9 @@ def profile_turn(page, client, start):
             "transferMode": "ReportEvents",
         },
     )
-    page.keyboard.down("d")
+    page.keyboard.down("e")
     page.wait_for_timeout(4500)
-    page.keyboard.up("d")
+    page.keyboard.up("e")
     client.send("Tracing.end")
     deadline = monotonic() + 10
     while not complete and monotonic() < deadline:
@@ -898,33 +898,47 @@ def verify_browser(
                 assert before[k] == after[k], (k, before, after)
             return after
 
+        # From a north-facing spawn, strafing changes X only and turning
+        # changes the heading only. Each tap lasts three ticks.
+        for key, x, angle in (
+            ("a", 1838, 0),
+            ("d", 1856, 0),
+            ("q", 1856, 117),
+            ("e", 1856, 0),
+        ):
+            page.keyboard.press(key)
+            check(lambda s, x=x, angle=angle: s["oldX"] == x and s["ang"] == angle)
+            state = settled()
+            assert (state["oldX"], state["oldY"], state["ang"]) == (x, 1600, angle), key
+        print("Passed A/D strafing and Q/E turning in both directions.", flush=True)
+
         # Walk the west staircase from the landing, both along its centre
         # and at the edge where a player got stuck. Strafe along X to avoid
         # depending on how many frames Chrome spends turning.
         for x, y in ((896, 1216), (923, 1242)):
             read = start(x, y)
             check(lambda s: s["oldZ"] == 1128)
-            page.keyboard.down("e")
+            page.keyboard.down("d")
             check(lambda s: s["oldX"] > 1140 and s["oldZ"] == 1016)
-            page.keyboard.up("e")
+            page.keyboard.up("d")
             settled()
-            page.keyboard.down("q")
+            page.keyboard.down("a")
             check(lambda s: s["oldX"] < 920 and s["oldZ"] == 1128)
-            page.keyboard.up("q")
+            page.keyboard.up("a")
             settled()
         # A second captured position faced the open drop beside the stairs.
         # It should be possible to descend, but not climb the 112-unit face.
         read = start(909, 1162)
         check(lambda s: s["oldZ"] == s["eyeZ"] == 1128)
-        page.keyboard.down("e")
+        page.keyboard.down("d")
         check(lambda s: s["oldZ"] == 1016 and 1016 < s["eyeZ"] < 1128)
         check(lambda s: s["oldX"] > 950 and s["eyeZ"] == 1016)
-        page.keyboard.up("e")
+        page.keyboard.up("d")
         settled()
-        page.keyboard.down("q")
+        page.keyboard.down("a")
         check(lambda s: s["tooHigh"] == 1)
         page.wait_for_timeout(230)
-        page.keyboard.up("q")
+        page.keyboard.up("a")
         at_wall = settled()
         assert at_wall["oldZ"] == 1016 and 920 <= at_wall["oldX"] < 926
         print("Passed two stair round trips and the one-way landing drop.", flush=True)
@@ -937,11 +951,11 @@ def verify_browser(
         check(lambda s: s["oldY"] < 1582)
         assert stopped()["oldY"] == 1564
         # Send all three letters without a layout pass between them.
-        page.keyboard.insert_text("wdf")
+        page.keyboard.insert_text("wef")
         check(lambda s: s["ang"] > 0 and s["used"] == 1 and s["oldY"] < 1564)
         pos = stopped()
         assert pos["ang"] == 3
-        page.keyboard.insert_text("qe")
+        page.keyboard.insert_text("ad")
         page.wait_for_timeout(250)
         assert stopped()["oldX"] == pos["oldX"]
         # Playwright does not synthesize OS repeats for a held key. Repeated
@@ -964,15 +978,15 @@ def verify_browser(
         assert read()["clock"] == clock
         page.keyboard.press("x")
         check(lambda s: s["map"] == 0 and s["clock"] != clock)
-        # With W and D held, Windows may emit only D after its repeat delay.
+        # With W and E held, Windows may emit only E after its repeat delay.
         # Both directions of the chord must keep moving and turning together.
-        for first, last in ("wd", "dw"):
+        for first, last in ("we", "ew"):
             read = start()
             check(lambda s: s["clock"] > 1)
             page.keyboard.down(first)
             page.wait_for_timeout(210)
             page.keyboard.down(last)
-            check(lambda s: s["chord"] == 9 and s["held"] == 1)
+            check(lambda s: s["chord"] == 65 and s["held"] == 1)
             before = read()
             # No repeat events. Both keys must continue through the delay.
             check(
@@ -986,13 +1000,13 @@ def verify_browser(
                 page.wait_for_timeout(35)
             after = read()
             assert (
-                after["chord"] == 9
+                after["chord"] == 65
                 and after["ang"] > before["ang"]
                 and after["oldY"] < before["oldY"]
             ), after
             page.keyboard.up(first)
             page.keyboard.down(last)
-            check(lambda s, last=last: s["chord"] == (8 if last == "d" else 1))
+            check(lambda s, last=last: s["chord"] == (64 if last == "e" else 1))
             page.keyboard.up(last)
             stopped()
         # Both keys remain down beyond the repeat delay, even with no OS
@@ -1000,12 +1014,12 @@ def verify_browser(
         read = start()
         check(lambda s: s["clock"] > 1)
         page.keyboard.down("w")
-        page.keyboard.down("d")
-        check(lambda s: s["chord"] == 9)
+        page.keyboard.down("e")
+        check(lambda s: s["chord"] == 65)
         page.wait_for_timeout(1850)
         angle = read()["ang"]
-        check(lambda s: s["chord"] == 9 and s["ang"] != angle)
-        page.keyboard.up("d")
+        check(lambda s: s["chord"] == 65 and s["ang"] != angle)
+        page.keyboard.up("e")
         page.keyboard.up("w")
         stopped()
         read = start()

@@ -6,13 +6,13 @@ Experiments in animation and games using TrueType fonts. The HTML demos open loc
 
 Put the shareware `doom1.wad` beside [doom_live.py](doom_live.py), install the [Python dependencies](#run-directly-in-python) and run `python doom_live.py`. Open the generated `doom-live.html` in desktop Chrome. The page embeds a WOFF copy of `DoomType-Live.ttf`. Both generated files contain WAD art and stay local. The live build needs no C compiler.
 
-Press **F** twice to take down the first guard. Tap a key for a short action or hold **W + D** to move and turn continuously. Hold the left mouse button on the view to keep firing while you move. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
+Press **F** twice to take down the first guard. Tap a key for a short action or hold **W + E** to move and turn continuously. Hold the left mouse button on the view to keep firing while you move. Walk across the blue floor and turn right toward the passage. Reach the green exit marker to finish.
 
 | Keys | Action |
 | --- | --- |
 | W / S or Page Up / Page Down | Walk forward or back |
-| A / D | Turn left or right |
-| Q / E | Strafe left or right |
+| A / D | Strafe left or right |
+| Q / E | Turn left or right |
 | F / left mouse button | Fire at the nearest enemy in your sights |
 | Space / R | Open a nearby door when the prompt appears |
 | X | Cancel keyboard actions or close the map |
@@ -21,9 +21,9 @@ Press **F** twice to take down the first guard. Tap a key for a short action or 
 
 Keys light up while their actions are active. A quick letter tap lasts three ticks (about 86 ms at full speed). Walking, turning, strafing and firing can all stay active together.
 
-Hold **W**, turn with **A**, switch to **D**, then let go of **D**. Forward movement continues until you release **W**, even if the keyboard sends no more repeats. You can release the old direction first or press its opposite before letting go. The same handling applies to **W/S** and **Q/E** reversals.
+Hold **W**, turn with **Q**, switch to **E**, then let go of **E**. Forward movement continues until you release **W**, even if the keyboard sends no more repeats. You can release the old direction first or press its opposite before letting go. The same handling applies to **W/S** and **A/D** reversals.
 
-For a separate release signal, hold **Page Up** to walk forward or **Page Down** to back up. Try **Page Up + D**. Release Page Up first to turn in place, or release D first to keep walking straight. Use one Page key at a time. Chrome can take a fraction of a second to finish scrolling after a tap or repeated presses, so these controls can feel slower than W and S.
+For a separate release signal, hold **Page Up** to walk forward or **Page Down** to back up. Try **Page Up + E**. Release Page Up first to turn in place, or release E first to keep walking straight. Use one Page key at a time. Chrome can take a fraction of a second to finish scrolling after a tap or repeated presses, so these controls can feel slower than W and S.
 
 You can hold **Space** to open a door while moving. Releasing **Space** leaves the movement keys alone. Changing tabs or moving focus away clears the keyboard state, including when you release the keys in another tab.
 

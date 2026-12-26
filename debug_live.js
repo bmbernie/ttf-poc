@@ -127,7 +127,7 @@
       captured = true;
       save(extra.length ? "extra action" : "missing action");
     }
-    const moving = state.forward !== state.backward || state.pressq !== state.presse;
+    const moving = state.forward !== state.backward || state.pressa !== state.pressd;
     if (!enabled || !moving || !lastMotion ||
         previous?.oldX !== state.oldX || previous?.oldY !== state.oldY) lastMotion = t;
     // Keep performance and collision reports separate from key replay.

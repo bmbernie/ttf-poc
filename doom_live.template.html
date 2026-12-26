@@ -52,8 +52,8 @@ main{
 --forward:max(var(--pressw),round(var(--upHeld),1));
 --backward:max(var(--presss),round(var(--downHeld),1));
 --run:calc(var(--pulse)*(var(--forward) - var(--backward)));
---turn:calc(var(--pulse)*(var(--pressd) - var(--pressa)));
---side:calc(var(--pulse)*(var(--presse) - var(--pressq)));
+--turn:calc(var(--pulse)*(var(--presse) - var(--pressq)));
+--side:calc(var(--pulse)*(var(--pressd) - var(--pressa)));
 --yaw:calc(round(var(--ang),1)*3deg);
 --sy:sin(var(--yaw));
 --cy:cos(var(--yaw));
@@ -123,7 +123,7 @@ kbd{color:#f7d199;font:inherit;font-weight:bold;padding:2px 4px;border-radius:3p
 <div class="end" style="opacity:var(--won)">HANGAR FINISHED<small>Reload to play again</small></div>
 <div id="pageUp"><div id="pageDown">{{KEYS}}</div></div></section>
 <footer>
-<span><kbd style="--down:var(--forward)">W</kbd><kbd style="--down:var(--backward)">S</kbd> Move · PgUp / PgDn</span><span><kbd style="--down:var(--pressa)">A</kbd><kbd style="--down:var(--pressd)">D</kbd> Turn</span><span><kbd style="--down:var(--pressq)">Q</kbd><kbd style="--down:var(--presse)">E</kbd> Strafe</span>
+<span><kbd style="--down:var(--forward)">W</kbd><kbd style="--down:var(--backward)">S</kbd> Move · PgUp / PgDn</span><span><kbd style="--down:var(--pressa)">A</kbd><kbd style="--down:var(--pressd)">D</kbd> Strafe</span><span><kbd style="--down:var(--pressq)">Q</kbd><kbd style="--down:var(--presse)">E</kbd> Turn</span>
 <span><kbd style="--down:var(--firing)">F / Mouse</kbd> Fire</span><span><kbd style="--down:var(--space)">Space</kbd> Open</span><span><kbd>X</kbd> Stop</span><span><kbd style="--down:var(--map)">M</kbd> Map / pause</span><span><kbd>F5</kbd> Restart</span>
 </footer>
 </main></html>
