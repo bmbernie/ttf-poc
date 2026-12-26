@@ -10,7 +10,7 @@ Press **F** twice to take down the first guard. Tap a key for a short action or 
 
 | Keys | Action |
 | --- | --- |
-| W / S | Walk forward or back |
+| W / S or Page Up / Page Down | Walk forward or back |
 | A / D | Turn left or right |
 | Q / E | Strafe left or right |
 | F / left mouse button | Fire at the nearest enemy in your sights |
@@ -19,9 +19,11 @@ Press **F** twice to take down the first guard. Tap a key for a short action or 
 | M | Pause and show the automap. Press X or a movement key to resume |
 | F5 | Restart |
 
-Keys light up while their actions are active. A quick tap lasts three ticks (about 86 ms at full speed). Walking, turning, strafing and firing can all stay active together.
+Keys light up while their actions are active. A quick letter tap lasts three ticks (about 86 ms at full speed). Walking, turning, strafing and firing can all stay active together.
 
 Hold **W**, turn with **A**, switch to **D**, then let go of **D**. Forward movement continues until you release **W**, even if the keyboard sends no more repeats. You can release the old direction first or press its opposite before letting go. The same handling applies to **W/S** and **Q/E** reversals.
+
+For a separate release signal, hold **Page Up** to walk forward or **Page Down** to back up. Try **Page Up + D**. Release Page Up first to turn in place, or release D first to keep walking straight. Use one Page key at a time. Chrome can take a fraction of a second to finish scrolling after a tap or repeated presses, so these controls can feel slower than W and S.
 
 You can hold **Space** to open a door while moving. Releasing **Space** leaves the movement keys alone. Changing tabs or moving focus away clears the keyboard state, including when you release the keys in another tab.
 
@@ -33,9 +35,11 @@ The page sees the letters you press. For letter releases Chrome provides a share
 
 [The HTML template](doom_live.template.html) uses a glyph at 1,600 px per em to place a one-pixel marker in a hidden scroll container. A view timeline reads the marker position as a number. On the next layout pass that number selects a new OpenType alternate. CSS computes movement, targeting, perspective and state updates around these font lookups. A stepped CSS animation caps the loop at 35 ticks per second. Slow layout can reduce the rate.
 
-An editable HTML button receives typed letters. The input font packs the last three letters and a sequence number into its width. **M** and **R** have reserved widths. Space sets the button's `:active` state and generates a click on release. The page compares the click with key and pointer events to distinguish use from mouse fire. A blur counter catches focus changes even while Chrome suspends layout.
+An editable inline HTML `summary` receives typed letters. The input font packs the last three letters and a sequence number into its width. **M** and **R** have reserved widths. Space sets the summary's `:active` state and generates a click on release. The page compares the click with key and pointer events to distinguish use from mouse fire. A blur counter catches focus changes even while Chrome suspends layout.
 
-Hidden SVG timing elements measure event order and timing without drawing graphics. Each held action has an order register. Opposite directions replace each other. A tap within one update gets its own three ticks. After an ambiguous release, the next two presses of the same letter can correct the held order if they arrive within 210 ms of each other. This window measures repeat cadence and does not limit how long you can keep walking.
+The editor sits in two nested scroll containers. The outer one starts at the bottom and the inner one at the top. Page Up scrolls the outer container and Page Down scrolls the inner one. The control watches which element scrolls and matches its `scrollend` to a pending key release. CSS briefly collapses the extra scroll space to reset both containers. A wheel event alone cannot start movement.
+
+Hidden SVG timing elements measure event order and timing without drawing graphics. Each held action has an order register. Opposite directions replace each other. A counter remembers how many replaced keys still need to come up when several axes change together. A tap within one update gets its own three ticks. After an ambiguous release, the next two presses of the same letter can correct the held order if they arrive within 210 ms of each other. This window measures repeat cadence and does not limit how long you can keep walking.
 
 Four vertical doors block movement and line of fire until raised. Doors stay open while you are near them and close about four seconds after you move away. The nine enemies include the six original medium-difficulty placements, two shotgunners from the harder setting and a guard added to the opening view. They pursue the player within local, level-floor bounds. Visibility uses a two-dimensional grid computed at each enemy's starting position plus a live check against the door panels.
 
@@ -60,13 +64,15 @@ The verifier compares the embedded font to the TTF and checks all 208,800 cell p
     uv pip install playwright==1.66.1
     python verify_font_state.py
     python verify_doom_live.py --browser
-    python verify_doom_live.py --switches --actions --signals
+    python verify_doom_live.py --switches --actions --signals --navigation
 
 `--switches` checks the camera through 24 turn reversals and the return to straight walking. It also tests six batched repeats with direction changes, 54 movement and fire combinations including idle, and 108 reversals with only the newest key repeating.
 
 `--actions` enumerates all 355 nonempty press orders with at most one action per axis plus fire. It checks the held mask after each press and each reverse-order release, then checks 36 double taps during holds and four cases where the newest key repeats as the preceding one is released. This longer input test keeps the player active through death or level completion. It does not establish that arbitrary release orders are distinguishable.
 
 `--signals` tests delayed auto-repeat against fresh presses, Space and pointer actions during movement, and fast and slow tab switches where the other tab receives the releases.
+
+`--navigation` checks both Page keys with a turn in both press and release orders, closely spaced presses, taps, repeats, wheel input and overlapping direction changes on two or three axes.
 
 [probe_dom.py](probe_dom.py) compares the visible event and CSS changes from releasing W or D first across 24 control types. Use `--trace` to inspect each step of a different interaction. A key name presses the key, a leading minus releases it, and `click` and `blur` trigger pointer and focus changes.
 
