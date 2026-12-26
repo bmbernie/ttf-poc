@@ -47,7 +47,7 @@ def machine(level, art, codes):
     feature, value = program.feature, program.value
     widths.update(blank=0, grid=EM, timer=EM)
     cmap.update({0xF004: "grid", 0xF005: "timer"})
-    # CSS cannot read key-up events from the field. Encode a rolling three-key history
+    # Key-up events lack a letter. Encode a rolling three-key history
     # plus the length modulo three so repeated letters also change its width.
     # Each digit uses three bits. Missing older letters are ignored by CSS.
     keys = "xwasdfqer"
@@ -202,12 +202,15 @@ def keyboard(regs):
         overlay=True,
         content='<input id="keys" autofocus placeholder="x" pattern=".*[mM]" spellcheck="false" autocomplete="off" aria-label="Game controls">',
     )
+    # Sample the width one layout later to align it with SMIL events.
     regs.add("cmd", "round(var(--rawCmd),1)")
     regs.add("prior", "var(--packet)")
     # The font identifies typed letters. SMIL observes the interval from
     # keypress to keyup without a script or waiting for keyboard auto-repeat.
     regs.add("held", content=KEY_SENSOR)
     regs.add("release", content=RELEASE_SENSOR)
+    # Count consecutive releases and also track their phase across any
+    # intervening presses. A ramp restart is a fallback for a single edge.
     regs.add("releases", content=COUNT_SENSOR)
     regs.add("lastRelease", "var(--release)")
     regs.add("upPhase", content=PHASE_SENSOR)
@@ -244,15 +247,23 @@ def keyboard(regs):
             swaps.append(
                 f"var(--new{key})*max(var(--old{other}),min(1,var(--rank{other})))"
             )
+    # A tap wholly inside this update gets a brief action without removing
+    # the previous hold. An immediate repeat of the apparent victim is
+    # evidence that a different key was released. In that case pop one
+    # extra action and restore the repeating key, preserving older holds.
     rules.append(f"""
 --top:max({",".join(f"round(var(--order{k}),1)" for k in ACTIONS)});
 --swap:max({",".join(swaps)});
---tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--repeat))*(1 - round(var(--retired),1)));
+--alreadyHeld:max({",".join(f"var(--new{k})*var(--old{k})" for k in ACTIONS)});
+--tap:calc(var(--edge)*(1 - var(--down))*var(--fresh)*(1 - var(--swap))*(1 - var(--alreadyHeld))*(1 - round(var(--retired),1)));
 --drop:max(0,max(var(--ups),var(--edge)) - max(var(--tap),var(--swap),round(var(--retired),1)));
 --reassert:calc(var(--down)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
 --activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*var(--edge)));
 """)
-    regs.add("lastDrop", "max(0,3*min(1,var(--drop)),round(var(--lastDrop),1) - 1)")
+    regs.add(
+        "lastDrop",
+        "(1 - max(var(--fresh),var(--reassert)))*max(0,3*min(1,var(--drop)),round(var(--lastDrop),1) - 1)",
+    )
     regs.add(
         "retired",
         "var(--enable)*(1 - var(--edge))*max(var(--swap),round(var(--retired),1))",
@@ -275,8 +286,8 @@ def keyboard(regs):
             f"{3 - j}*max(0,1 - abs(var(--digit{j}) - {i}))" for j in range(3)
         )
         rules.append(f"""
---pop{key}:clamp(0,var(--drop) - ({above}),1);
---stay{key}:calc(var(--old{key})*{keep}*(1 - var(--pop{key}))*(1 - var(--reassert)));
+--pop{key}:clamp(0,var(--drop) + var(--reassert) - ({above}),1);
+--stay{key}:calc(var(--old{key})*{keep}*(1 - var(--pop{key})));
 --member{key}:calc(var(--enable)*max(var(--stay{key}),var(--new{key})*var(--activeInput),var(--reassert)*max(0,1 - abs(var(--lead) - {i}))));
 --life{key}:calc(var(--enable)*max({keep}*round(var(--ttl{key}),1),3*var(--new{key}),var(--member{key})));
 --press{key}:min(1,var(--life{key}));""")
@@ -571,7 +582,7 @@ def prune_art(art, keep):
     referenced = {".notdef", "blank", *art.layers}
     referenced.update(key for seq in art.layers.values() for key, _ in seq)
     # Preserve base shapes referenced by composite layer glyphs.
-    for key in list(referenced):
+    for key in referenced.copy():
         g = art.glyphs[key]
         if g.isComposite():
             referenced.update(c.glyphName for c in g.components)
@@ -633,6 +644,7 @@ def build():
         "lead",
         "previousMask",
         "tap",
+        "alreadyHeld",
         "ups",
         "repeat",
         "top",

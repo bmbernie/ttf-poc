@@ -140,8 +140,12 @@ def verify_switches(page, start):
         page.wait_for_timeout(delay)
         want = sum(1 << "wasdfqe".index(k) for k in active)
         state = read()
-        if state["chord"] != want:
-            page.wait_for_timeout(110)
+        # Allow the text field, SMIL and the registered output to pass
+        # through separate layouts on slower renderers.
+        for extra in (110, 220, 350):
+            if state["chord"] == want:
+                break
+            page.wait_for_timeout(extra)
             state = read()
         assert state["chord"] == want, (
             label,
@@ -275,7 +279,7 @@ def verify_actions(page, start):
 
     def expect(stack, label):
         expected = sum(1 << "wasdfqe".index(k) for k in stack)
-        for delay in (95, 130):
+        for delay in (95, 130, 220, 350):
             page.wait_for_timeout(delay)
             state = read()
             if state["chord"] == expected:
@@ -304,7 +308,6 @@ def verify_actions(page, start):
 
     for axis in axes:
         read = start()
-        expect("", "idle")
         for key in axis:
             page.keyboard.down(key)
             expect(key, "press")
@@ -313,20 +316,39 @@ def verify_actions(page, start):
             expect("", "stop")
         print(f"Passed {len(seen)} ordered chords so far.", flush=True)
     # A press and release in one update should leave the held base intact.
+    taps = 0
     for base in "wasdfqe":
         read = start()
-        expect("", "idle")
         page.keyboard.down(base)
         expect(base, "hold")
         for axis in axes:
             if base not in axis:
                 for key in axis:
-                    page.keyboard.press(key)
-                    expect(base, ("tap", key))
+                    for _ in range(2):
+                        page.keyboard.press(key)
+                        expect(base, ("tap", key))
+                    taps += 1
         page.keyboard.up(base)
         expect("", "stop after taps")
-    assert len(seen) == 355
-    print("Passed all 355 press orders and 355 partial or final releases.")
+    # If the newest key repeats as the penultimate key is released, the
+    # earlier actions must still be held after that correction.
+    for stack in ("wdf", "wdqf", "fqaw", "sefd"):
+        read = start()
+        for i, key in enumerate(stack):
+            page.keyboard.down(key)
+            expect(stack[: i + 1], "build")
+        page.keyboard.up(stack[-2])
+        page.keyboard.down(stack[-1])
+        remaining = stack[:-2] + stack[-1]
+        expect(remaining, "repeat after inner release")
+        while remaining:
+            page.keyboard.up(remaining[-1])
+            remaining = remaining[:-1]
+            expect(remaining, "unwind")
+    assert len(seen) == 355 and taps == 36
+    print(
+        "Passed 355 press orders, 355 releases, 36 double taps during holds and 4 inner releases."
+    )
 
 
 def verify_browser(switches=False, actions=False):
@@ -385,8 +407,19 @@ def verify_browser(switches=False, actions=False):
                     return state
             raise AssertionError(state)
 
+        def ready():
+            read = start()
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                page.wait_for_timeout(70)
+                state = read()
+                if state["clock"] >= 3 and state["focused"]:
+                    assert state["chord"] == 0
+                    return read
+            raise AssertionError("Game did not settle on the idle input")
+
         if switches or actions:
-            (verify_switches if switches else verify_actions)(page, start)
+            (verify_switches if switches else verify_actions)(page, ready)
             browser.close()
             return
         read = start()

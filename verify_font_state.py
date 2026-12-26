@@ -20,8 +20,11 @@ from font_state import (
 
 def fixture():
     table = Lookup(0xF012, "bank", "addr", ((839, 6, 22, 0), (42, 911, 23, 1600)))
+    # The second table uses its previous result as the column address.
+    fsm = Lookup(0xF013, "mode", "step", ((0, 1, 2, 3), (2, 3, 1, 0), (1, 0, 3, 2)))
     program = FontProgram()
     table.compile(program)
+    fsm.compile(program)
     data = io.BytesIO()
     program.build().save(data)
     font = b64encode(data.getvalue()).decode()
@@ -38,6 +41,13 @@ def fixture():
         row="mod(round(down,var(--events)/4,1),2)",
         column="mod(round(var(--events),1),4)",
     )
+    regs.add("priorSignal", "round(var(--signal),1)")
+    regs.mapped(
+        "state",
+        fsm,
+        initial=3,
+        row="min(1,abs(round(var(--signal),1) - round(var(--priorSignal),1)))*(1 + min(1,max(0,round(var(--signal),1) - 37)))",
+    )
     pressed = "max(0,1 - abs(round(var(--signal),1) - 37))"
     released = "max(0,1 - abs(round(var(--signal),1) - 911))"
     regs.store("sample", [(pressed, "var(--signal)*7 + 5"), (pressed, 17)], initial=123)
@@ -50,11 +60,11 @@ def fixture():
 </style>
 <input autofocus id="probe"><button>Blur</button>
 <main>{"".join(regs.html)}</main>"""
-    return html, table
+    return html, table, fsm
 
 
 def verify():
-    html, table = fixture()
+    html, table, fsm = fixture()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         path = Path(tmp) / "state.html"
         path.write_text(html, encoding="utf8")
@@ -69,6 +79,7 @@ def verify():
             "nodeId"
         ]
         expected = {
+            "state": 3,
             "phase": 0,
             "events": 0,
             "count": 0,
@@ -110,6 +121,8 @@ def verify():
                 down = key.isupper()
                 (page.keyboard.down if down else page.keyboard.up)(key.lower())
                 expected["events"] = (expected["events"] * 2 + int(down)) % 64
+                if expected["signal"] != (37 if down else 911):
+                    expected["state"] = fsm.rows[1 if down else 2][expected["state"]]
                 if down:
                     expected.update(signal=37, sample=264, count=0)
                 else:
@@ -122,7 +135,7 @@ def verify():
                 check((sequence, key))
         assert len(visited) == 8, visited
         page.get_by_role("button").click()
-        expected.update(signal=0)
+        expected.update(signal=0, state=fsm.rows[1][expected["state"]])
         check("hold after blur")
         browser.close()
     print(
