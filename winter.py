@@ -338,7 +338,7 @@ def main():
         )
     )
     fb.setupOS2(sTypoAscender=128, sTypoDescender=0, usWinAscent=128, usWinDescent=0)
-    fb.setupPost()
+    fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
     fpgm_prog = Program()
     fpgm_prog.fromAssembly(fpgm_asm)

@@ -73,24 +73,36 @@ def machine(level, art, codes):
     )
     feature("bull", {"rounds": [f"ammo{50 - i}" for i in range(51)]})
     feature("hlth", {"health": [f"life{4 - i}" for i in range(5)]})
-    # Decode y then x, in 6-bit banks. Share identical column strips.
+    # Decode y then x, in 6-bit banks. Share identical column strips and rows.
     sight = level.sight()
     results = {}
     chunks = {}
-    rows = {}
+    row_cache = {}
+    row_order = []
+    row_defs = {}
     for y in range(level.height):
-        row = []
-        for x in range(0, level.width, BANK):
-            strip = tuple(
-                (level.grid.getpixel((j, y)), sight.getpixel((j, y)))
-                for j in range(x, min(x + BANK, level.width))
+        row = tuple(
+            chunks.setdefault(
+                tuple(
+                    (level.grid.getpixel((j, y)), sight.getpixel((j, y)))
+                    for j in range(x, min(x + BANK, level.width))
+                ),
+                f"strip{len(chunks)}",
             )
-            row.append(chunks.setdefault(strip, f"strip{len(chunks)}"))
-        rows[f"row{y}"] = row
-    blocks = {f"bank{i}": list(rows)[i : i + BANK] for i in range(0, len(rows), BANK)}
+            for x in range(0, level.width, BANK)
+        )
+        rkey = row_cache.get(row)
+        if rkey is None:
+            rkey = f"row{len(row_cache)}"
+            row_cache[row] = rkey
+            row_defs[rkey] = list(row)
+        row_order.append(rkey)
+    blocks = {
+        f"bank{i}": row_order[i : i + BANK] for i in range(0, len(row_order), BANK)
+    }
     feature("ybnk", {"grid": list(blocks)})
     feature("ypos", blocks)
-    feature("xbnk", rows)
+    feature("xbnk", row_defs)
     feature(
         "xpos",
         {
@@ -123,7 +135,7 @@ def machine(level, art, codes):
         }
     )
     fb.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
-    fb.setupPost()
+    fb.setupPost(keepGlyphNames=False)
     fb.setupMaxp()
     addOpenTypeFeaturesFromString(fb.font, "\n".join(features))
     f = fb.font
@@ -305,6 +317,11 @@ def combat(level, art, regs):
     return "".join(sprites), "".join(rules)
 
 
+def _num(v, digits=2):
+    s = f"{v:.{digits}f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
 def scene(level, art):
     walls = []
     textures = {}
@@ -320,7 +337,7 @@ def scene(level, art):
         angle = -math.atan2(v - y, u - x)
         light = level.sectors[sector][4]
         walls.append(
-            f'<div class="wall" style="width:{w + 0.2:.2f}px;height:{h}px;transform:translate3d({x}px,{-high}px,{y}px) rotateY({angle:.6f}rad);--shade:{max(0, (205 - light) / 300):.2f}"><b style="transform:scale({(w + 0.2) / tw:.5f},{h / th:.5f})">@wall{key}@</b></div>'
+            f'<div class="wall" style="width:{_num(w + 0.2)}px;height:{h}px;transform:translate3d({x}px,{-high}px,{y}px) rotateY({_num(angle, 6)}rad);--shade:{_num(max(0, (205 - light) / 300))}"><b style="transform:scale({_num((w + 0.2) / tw, 5)},{_num(h / th, 5)})">@wall{key}@</b></div>'
         )
     colors = {}
     for sector, poly in level.floor:
@@ -334,7 +351,7 @@ def scene(level, art):
         w, h = max(xs) - x, max(ys) - y
         if not w or not h:
             continue
-        shape = ",".join(f"{u - x:.2f}px {v - y:.2f}px" for u, v in points)
+        shape = ",".join(f"{_num(u - x)}px {_num(v - y)}px" for u, v in points)
         for height, flat in [(floor, name(base)), (top, name(lid))]:
             if flat == "F_SKY1":
                 continue
@@ -345,9 +362,18 @@ def scene(level, art):
                 )
             rgb = " ".join(str(round(v * (light + 64) / 280)) for v in colors[flat])
             walls.append(
-                f'<div class="flat" style="width:{w:.2f}px;height:{h:.2f}px;clip-path:polygon({shape});transform:translate3d({x:.2f}px,{-height}px,{y:.2f}px) rotateX(90deg);background-color:rgb({rgb});background-position:{-x:.2f}px {-y:.2f}px"></div>'
+                f'<div class="flat" style="width:{_num(w)}px;height:{_num(h)}px;clip-path:polygon({shape});transform:translate3d({_num(x)}px,{-height}px,{_num(y)}px) rotateX(90deg);background-color:rgb({rgb});background-position:{_num(-x)}px {_num(-y)}px"></div>'
             )
     return "\n".join(walls)
+
+
+def prune_art(art, keep):
+    # Drop unused COLR layers (e.g. turn-based monster poses) and compact CPAL.
+    art.layers = {k: v for k, v in art.layers.items() if k in keep}
+    referenced = {".notdef", "blank", *art.layers}
+    referenced.update(key for seq in art.layers.values() for key, _ in seq)
+    art.glyphs = {k: v for k, v in art.glyphs.items() if k in referenced}
+    art.compact_palette()
 
 
 def automap(level, art):
@@ -383,10 +409,20 @@ def build():
     art.sprites()
     sprites, rules = combat(level, art, regs)
     map_style = automap(level, art)
+    page = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
+    keep = {
+        *(f"ammo{i}" for i in range(51)),
+        *(f"life{i}" for i in range(5)),
+        *(
+            k
+            for k in art.layers
+            if f"@{k}@" in page or f"@{k}@" in world or f"@{k}@" in sprites
+        ),
+    }
+    prune_art(art, keep)
     codes = {0xE000 + i: k for i, k in enumerate(art.layers)}
     logic = machine(level, art, codes)
     logic.save(ROOT / "DoomType-Live.ttf")
-    page = (ROOT / "doom_live.template.html").read_text(encoding="utf8")
     for k, v in {
         "REGS": regs.style(),
         "BUS": "".join(regs.html),

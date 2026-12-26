@@ -2,7 +2,7 @@
 
 import io
 from base64 import b64encode
-from math import cos, sin, sqrt, tau
+from math import cos, pi, sin, sqrt, tau
 from pathlib import Path
 from random import Random
 
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 SIZE = 65536
 PHASES = 64
 QUARTER = PHASES // 4
-SAMPLES = 10
+PRISM_BOOST = 2 / (1 + cos(pi / 8))  # Chebyshev minimax factor for 45-degree knots
 RINGS = 80
 FIRST = 0xE000
 AXES = [
@@ -91,9 +91,13 @@ def prism_bounds(phase, frame):
 
 def prism_glyph(phase):
     # A coarse variable-outline version stays animated without hinting.
-    # The native VM replaces these heights with exact pixel coordinates.
+    # Eight 45-degree knots aligned to the two edge-on angles (8 and 40)
+    # with Chebyshev minimax amplitude keep unhinted error under 3 px while
+    # cutting TWST tuples by a third and sharing coordinates across phase + 8.
     def coords(frame):
-        lo, hi = prism_bounds(phase, frame)
+        angle = tau * (phase + frame) / PHASES
+        lo = 80 + 68 * PRISM_BOOST * sin(angle)
+        hi = max(lo, 80 + 68 * PRISM_BOOST * cos(angle))
         scale = 512 / (80 + frame)
         return [round(h * scale) for h in (lo, hi, hi, lo)]
 
@@ -106,11 +110,9 @@ def prism_glyph(phase):
     glyph = pen.glyph()
     glyph.program = program([f"PUSH[] {phase} 0 CALL[]"])
     variations = []
-    # Split interpolation precisely where a face turns edge on. Otherwise
-    # interpolating from visible to hidden leaves a conspicuous wedge.
-    breaks = {i / SAMPLES for i in range(SAMPLES + 1)}
-    breaks.update(((edge - phase) % PHASES) / PHASES for edge in (8, 40))
-    keys = sorted(breaks) + [1]
+    edge0 = (8 - phase) % PHASES
+    knots = {((edge0 + k * 8) % PHASES) / PHASES for k in range(8)}
+    keys = sorted({0.0, 1.0, *knots}) + [1.0]
     for support in zip(keys, keys[1:], keys[2:]):
         frame = PHASES * support[1]
         # Maintain ten pixels of width as the ppem clock advances.

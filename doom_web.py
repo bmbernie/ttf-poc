@@ -8,7 +8,6 @@ import subprocess
 import zipfile
 from base64 import b64encode
 from collections import deque
-from itertools import groupby
 from typing import NamedTuple
 
 import freetype as ft
@@ -388,6 +387,7 @@ class Art:
         self.glyphs = {".notdef": Glyph(), "blank": Glyph()}
         self.layers = {}
         self.palette = list(struct.iter_unpack("BBB", wad["PLAYPAL"][:768]))
+        self._shapes = {}
 
     def patch(self, name):
         # Doom patches are sparse column posts with a 255 terminator.
@@ -424,41 +424,86 @@ class Art:
                 x += self.patch(name).width
 
     def add(self, name, image, scale=1, offset=0):
-        # Horizontal runs of palette indices become actual glyf contours,
-        # grouped by ink, with a COLR paint order for each reusable layer.
-        layers = {}
+        # Trace exact rectilinear boundary polygons per ink color instead of
+        # emitting a rectangle per scanline. Outer loops are clockwise in
+        # TrueType Y-up coordinates and holes are counter-clockwise.
+        by_color = {}
         if image.mode == "I":
             pixels = list(image.get_flattened_data())
         else:
             pixels = image.tobytes()
         w = image.width
         for y in range(image.height):
-            x = 0
-            for c, run in groupby(pixels[y * w : y * w + w]):
-                end = x + len(list(run))
+            row = pixels[y * w : y * w + w]
+            for x, c in enumerate(row):
                 if c >= 0:
-                    top = (200 - y * scale) * SCALE
-                    bottom = top - scale * SCALE
-                    left = x * scale * SCALE
-                    right = end * scale * SCALE
-                    layers.setdefault(c + offset, []).extend(
-                        ((left, bottom), (left, top), (right, top), (right, bottom))
-                    )
-                x = end
+                    by_color.setdefault(c + offset, set()).add((x, y))
+        step_xy = ((0, -1), (1, 0), (0, 1), (-1, 0))
+        unit = scale * SCALE
+        top0 = 200 * SCALE
         self.glyphs[name] = Glyph()
         self.layers[name] = []
-        for c, points in layers.items():
-            key = f"p{len(self.glyphs)}"
-            g = Glyph()
-            g.coordinates = GlyphCoordinates(points)
-            g.flags = bytearray([1]) * len(points)
-            g.numberOfContours = len(points) // 4
-            g.endPtsOfContours = list(range(3, len(points), 4))
-            g.program = Program()
-            g.program.fromBytecode(b"")
-            self.glyphs[key] = g
+        for c, pts in by_color.items():
+            # Directed unit edges around filled pixels; shared internal edges cancel.
+            edges = {}
+            for x, y in pts:
+                if (x - 1, y) not in pts:
+                    edges.setdefault((x, y + 1), []).append(0)
+                if (x, y - 1) not in pts:
+                    edges.setdefault((x, y), []).append(1)
+                if (x + 1, y) not in pts:
+                    edges.setdefault((x + 1, y), []).append(2)
+                if (x, y + 1) not in pts:
+                    edges.setdefault((x + 1, y + 1), []).append(3)
+            # Turning right ((d + 1) & 3) at 4-way saddle vertices is a bijection
+            # on directed edges, decomposing every region into simple loops.
+            points = []
+            ends = []
+            visited = set()
+            for start, out_dirs in edges.items():
+                for start_d in out_dirs:
+                    if (start, start_d) in visited:
+                        continue
+                    v, d = start, start_d
+                    raw = []
+                    while (v, d) not in visited:
+                        visited.add((v, d))
+                        raw.append((v, d))
+                        dx, dy = step_xy[d]
+                        v = (v[0] + dx, v[1] + dy)
+                        nxt = edges[v]
+                        d = nxt[0] if len(nxt) == 1 else (d + 1) & 3
+                    prev_d = raw[-1][1]
+                    for (vx, vy), cur_d in raw:
+                        if cur_d != prev_d:
+                            points.append((vx * unit, top0 - vy * unit))
+                        prev_d = cur_d
+                    ends.append(len(points) - 1)
+            sig = (tuple(points), tuple(ends))
+            key = self._shapes.get(sig)
+            if key is None:
+                key = f"p{len(self.glyphs)}"
+                g = Glyph()
+                g.coordinates = GlyphCoordinates(points)
+                g.flags = bytearray([1]) * len(points)
+                g.numberOfContours = len(ends)
+                g.endPtsOfContours = ends
+                g.program = Program()
+                g.program.fromBytecode(b"")
+                self.glyphs[key] = g
+                self._shapes[sig] = key
             self.layers[name].append((key, c))
         return name
+
+    def compact_palette(self):
+        # Drop unused palette entries and remap COLR layers densely.
+        used = sorted({c for seq in self.layers.values() for _, c in seq})
+        remap = {old: new for new, old in enumerate(used)}
+        self.palette = [self.palette[old] for old in used]
+        self.layers = {
+            name: [(key, remap[c]) for key, c in seq]
+            for name, seq in self.layers.items()
+        }
 
     def scenery(self):
         # Use one palette for every station. Leave the sprite palette intact.
@@ -686,6 +731,7 @@ def build():
     art.sprites()
     art.ui()
     art.automap()
+    art.compact_palette()
     states, edges = graph()
     draw = [layers(s) for s in states]
     for seq in draw:
