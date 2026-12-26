@@ -81,12 +81,33 @@ section.twist:before{content:"";position:absolute;inset:0;background:repeating-l
 .echo i{animation-direction:reverse}
 section.warp{background:radial-gradient(ellipse,#030312 2%,#211455 60%,#07051a)}
 .tunnel{position:absolute;inset:0;animation:spin 8s linear infinite}
-.tunnel i{font-size:100cqw;color:#56efff;left:50%;top:50%;translate:-50% -50%;animation:travel 2s calc(-.1s * var(--i)) linear infinite;
+.tunnel>i{font-size:100cqw;color:#56efff;left:50%;top:50%;translate:-50% -50%;animation:travel 2s calc(-.1s * var(--i)) linear infinite;
 --bend:calc(var(--a) + 180deg * var(--z));
 transform:translate(calc(17cqw * cos(var(--bend))),calc(7cqw * sin(2 * var(--bend)))) rotate(calc(var(--a) + 80deg * var(--z))) scale(calc(.035 + 1.65 * var(--z) * var(--z) * var(--z)))}
-.tunnel i:nth-child(3n){color:#ff4a99}
-.tunnel i:nth-child(3n+1){color:#947cff}
+.tunnel>i:nth-child(3n){color:#ff4a99}
+.tunnel>i:nth-child(3n+1){color:#947cff}
 @keyframes travel{from{--z:0;opacity:0}35%{opacity:.95}to{--z:1;opacity:1}}
+/* K, U and V share a head. W and H supply the white and silver markings. */
+.swimmer{position:absolute;font-size:16cqw;width:1em;height:.75em;filter:drop-shadow(0 -.009em #68fff4) drop-shadow(0 .012em #ff46ba) drop-shadow(0 .02em .045em #260f59)}
+.orca{position:absolute;inset:0;overflow:hidden}
+.orca i{top:0;left:0;color:#09091b;font-size:1em}
+.orca i:first-child{white-space:nowrap;animation:stroke .88s steps(1,end) infinite}
+.orca i:nth-child(2){color:#fffdf4}
+.orca i:last-child{color:#98adc7}
+@keyframes stroke{0%,50%,100%{translate:0}25%{translate:-1em}75%{translate:-2em}}
+.rise .swimmer{left:-18cqw;top:0;animation:breach 8s -1.6s linear infinite;
+  translate:calc(120cqw * var(--z)) calc(13cqw - 10cqw * sin(180deg * var(--z)) + .65cqw * sin(1080deg * var(--z)));
+  rotate:calc(-16deg * cos(180deg * var(--z)) + 5deg * cos(1080deg * var(--z)))}
+@keyframes breach{to{--z:1}}
+.tunnel .swimmer{left:50%;top:50%;font-size:33cqw;animation:surf 8s linear infinite}
+@keyframes surf{
+  0%{transform:translate(-50%,-50%) translateX(17cqw) scale(0)}
+  20%{transform:translate(-50%,-50%) translate(5cqw,4cqw) rotate(9deg) scale(.28)}
+  43%{transform:translate(-50%,-50%) translate(-12cqw,-5cqw) rotate(-12deg) scale(.64)}
+  62%{transform:translate(-50%,-50%) translate(-4cqw,3cqw) rotate(12deg) scale(.95)}
+  78%{transform:translate(-50%,-50%) translate(12cqw,-1cqw) rotate(-15deg) scale(1.23)}
+  96%,100%{transform:translate(-50%,-50%) translate(94cqw,-28cqw) rotate(-26deg) scale(2.1)}
+}
 .end .sky{filter:hue-rotate(-36deg) brightness(.7)}
 .end .logo{top:28%;width:64%;left:18%}
 .end .logo i{font-size:32cqw}
@@ -131,9 +152,9 @@ main:has(#auto:checked) .chap{animation:cue 40s calc(-40s + var(--start)) infini
 </style>
 
 <main>
-<div class="player" role="img" aria-label="Afterglow, a looping 40-second TrueType intro">
+<div class="player" role="img" aria-label="Afterglow, a looping 40-second TrueType intro with a pixel orca">
 <section class="rise"><div class="sky">{{STARFIELD}}{{RIDGE}}</div>
-{{TITLE}}<div class="kicker">A 64K TRUETYPE INTRO</div></section>
+{{ORCA}}{{TITLE}}<div class="kicker">A 64K TRUETYPE INTRO</div></section>
 <section class="orbit">{{STARFIELD}}<div class="scope"></div>
 <div class="knot"><i>A</i><i>B</i><i>C</i></div>
 <div class="tag"><small>02 / PARTICLES</small>Trefoil</div></section>
@@ -142,7 +163,7 @@ main:has(#auto:checked) .chap{animation:cue 40s calc(-40s + var(--start)) infini
 <div class="loom">{{RIBBON}}</div>
 <div class="tag"><small>03 / RASTER</small>Double helix</div></section>
 <section class="warp">{{STARFIELD}}
-<div class="tunnel">{{PORTALS}}</div>
+<div class="tunnel">{{PORTALS}}{{ORCA}}</div>
 <div class="tag"><small>04 / WARP</small>Slipstream</div></section>
 <section class="end"><div class="sky">{{STARFIELD}}{{RIDGE}}</div>
 {{TITLE}}

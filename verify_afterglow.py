@@ -80,6 +80,30 @@ def check_knot(face):
     assert worst < 1
 
 
+def check_orca(face):
+    # One design pixel per output pixel, with identical origins for each layer.
+    face.set_pixel_sizes(32, 32)
+    masks = {}
+    for key in "KUVWH":
+        face.load_char(key, ft.FT_LOAD_RENDER | ft.FT_LOAD_NO_HINTING)
+        slot = face.glyph
+        assert slot.advance.x == 32 * 64
+        bitmap = slot.bitmap
+        masks[key] = frozenset(
+            (
+                slot.bitmap_left + i % bitmap.pitch,
+                32 - slot.bitmap_top + i // bitmap.pitch,
+            )
+            for i, value in enumerate(bitmap.buffer)
+            if value
+        )
+        assert masks[key] and all(0 <= x < 32 and 0 <= y < 24 for x, y in masks[key])
+    assert len({masks[k] for k in "KUV"}) == 3
+    for key in "KUV":
+        assert (masks["W"] | masks["H"]) <= masks[key]
+    print("Orca: all three poses fit the viewport and both markings.")
+
+
 def main():
     page = (ROOT / "afterglow.html").read_bytes()
     raw = (ROOT / "Afterglow.ttf").read_bytes()
@@ -101,6 +125,7 @@ def main():
     out = io.BytesIO()
     font.save(out)
     face = ft.Face.from_bytes(out.getvalue())
+    check_orca(face)
     check_ribbons(face)
     check_knot(face)
     print(f"Standalone HTML {len(page)} bytes. No external assets.")
