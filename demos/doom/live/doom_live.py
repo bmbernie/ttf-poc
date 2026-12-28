@@ -368,7 +368,9 @@ def keyboard(regs):
 --reassert:calc(var(--continuing)*var(--repeat)*min(1,max(var(--drop),round(var(--lastDrop),1))));
 --fast:clamp(0,round(max(var(--cadence),var(--lastCadence)),1) - 1,1);
 --batchRepeat:max(0,1 - abs(var(--digit1) - var(--digit0)));
---confirm:calc(var(--repeat)*var(--fast)*var(--down)*max(round(var(--candidate),1),round(var(--pending),1)*var(--batchRepeat)));
+/* Two matching letters in one packet already prove a burst, even if
+   SMIL merged the pulses. Separate packets still need the timing check. */
+--confirm:calc(var(--repeat)*var(--down)*max(round(var(--candidate),1)*var(--fast),round(var(--pending),1)*var(--batchRepeat)));
 --remove:max(var(--drop) + var(--reassert),var(--confirm)*(1 + round(var(--candidate),1)));
 --activeInput:max(var(--down),min(1,var(--top))*(1 - var(--tap))*(1 - var(--repeat)*max(var(--edge),round(var(--pending),1))));
 """)

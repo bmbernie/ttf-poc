@@ -357,13 +357,23 @@ def verify_actions(page, start):
     )
 
 
+def assert_stopped(before, after, label):
+    # The camera uses the collision-checked px/py immediately. At release
+    # oldX/oldY can lag by one layout. They must catch up by the second read.
+    for key in ("px", "py", "ang", "used"):
+        assert after[key] == before[key], (label, key, before[key], after[key])
+    for stored, camera in (("oldX", "px"), ("oldY", "py")):
+        assert after[stored] == after[camera], (
+            label, stored, after[stored], after[camera]
+        )
+
+
 def verify_recovery(page, start):
     """Play one uninterrupted session. No reload, X or focus change between chords."""
     read = start()
     keys = "wasdfqe"
     idle = ("chord", "held", "retired", "mouse", "space", "upHeld", "downHeld")
     idle += tuple(prefix + k for k in keys for prefix in ("press", "order", "ttl"))
-    position = ("oldX", "oldY", "ang", "used")
 
     def expect(label, expected, timeout):
         deadline = monotonic() + timeout
@@ -398,8 +408,9 @@ def verify_recovery(page, start):
             page.wait_for_timeout(180)
             after = read()
             assert after["clock"] != stopped["clock"] and after["focused"], label
-            for k in (*idle, *position):
+            for k in idle:
                 assert after[k] == stopped[k], (label, k, stopped[k], after[k])
+            assert_stopped(stopped, after, label)
             count += 1
     print(f"Passed {count} rapid releases in one continuous game.", flush=True)
 
@@ -468,6 +479,28 @@ def verify_signals(page, start, client):
     expect("efw", pressf=1, pending=0, candidate=0)
     unwind("efw")
     print("Passed repeated W after S release while holding E and F.", flush=True)
+
+    # A single animation sample can carry both W repeats in the text but
+    # only one keypress pulse. Reproduce the split without relying on load.
+    hold("fqaw")
+    page.keyboard.up("a")
+    expect("fqa", pending=1)
+    client.send(
+        "CSS.setStyleSheetText",
+        {
+            "styleSheetId": sheet,
+            "text": "main{--held:1!important;--cadence:1!important}",
+        },
+    )
+    page.keyboard.insert_text("ww")
+    expect("fqw", pending=0, candidate=0, pressa=0)
+    client.send("CSS.setStyleSheetText", {"styleSheetId": sheet, "text": ""})
+    page.keyboard.down("w")
+    expect("fqw")
+    unwind("fqw")
+    hold("d")
+    unwind("d")
+    print("Passed batched W repeats after releasing A from F+Q+A+W.", flush=True)
 
     # Chrome sometimes delivers all three keyups as a single SMIL event.
     # Recreate that observable prefix deterministically by withholding the
@@ -1072,8 +1105,7 @@ def verify_browser(
             before = settled()
             page.wait_for_timeout(350)
             after = read()
-            for k in ("oldX", "oldY", "ang", "used"):
-                assert before[k] == after[k], (k, before, after)
+            assert_stopped(before, after, "stop")
             return after
 
         # From a north-facing spawn, strafing changes X only and turning
@@ -1121,7 +1153,8 @@ def verify_browser(
                 page.wait_for_timeout(300)
                 walking = read()
                 assert walking["chord"] == 1 and walking["oldY"] < straight["oldY"]
-                assert walking["oldX"] == straight["oldX"] and walking["ang"] == 0
+                assert walking["oldX"] == walking["px"] == straight["px"]
+                assert walking["ang"] == 0
                 page.keyboard.up("w")
                 stopped()
         print(

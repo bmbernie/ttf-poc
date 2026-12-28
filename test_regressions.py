@@ -361,6 +361,21 @@ for ch in "DMRST":
 
 
 class TestDoomWebAndLiveRegressions(unittest.TestCase):
+    def test_stop_while_last_move_is_committing(self):
+        from demos.doom.live.verify_doom_live import assert_stopped
+
+        # At W+A+F release the camera has already moved to Y=1587.
+        released = dict(oldX=1701, oldY=1593, px=1701, py=1587, ang=119, used=1)
+        settled = dict(released, oldY=1587)
+        assert_stopped(released, settled, "waf")
+        # The next strafe can end between layouts on the other axis.
+        strafe = dict(settled, px=1707)
+        stopped = dict(strafe, oldX=1707)
+        assert_stopped(strafe, stopped, "d")
+        for key in ("px", "py", "oldX", "oldY", "ang", "used"):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                assert_stopped(strafe, {**stopped, key: stopped[key] + 1}, "d")
+
     def test_art_tracer_holes_saddles_composite_dedup_and_prune(self):
         # Covers: holes, 4-way saddle vertices, canonical loop rotation, translation-invariant
         # composite deduplication, and prune_art() keeping base glyphs when first owner is dropped.
