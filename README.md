@@ -8,8 +8,7 @@ Open the [demo index](index.html) locally to choose a scene. The four animations
 | Winter Wonderland | [winter.html](demos/winter_wonderland/winter.html) | `python -m demos.winter_wonderland.winter` |
 | Orbit Loom | [orbit.html](demos/orbit_loom/orbit.html) | `python -m demos.orbit_loom.orbit_font` followed by `python -m demos.orbit_loom.orbit --export` |
 | Afterglow | [afterglow.html](demos/afterglow/afterglow.html) | `python -m demos.afterglow.afterglow` |
-
-The [DoomType demos](demos/doom/README.md) use local game data. See [testing](TESTING.md) for the full regression suite.
+| DoomType | [Setup and entry points](demos/doom/README.md) | `python -m demos.doom.live.doom_live` for Hangar Live (requires a local `doom1.wad`) |
 
 ## Winter Wonderland
 
