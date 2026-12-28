@@ -1,3 +1,0 @@
--r requirements.txt
-playwright==1.66.1
-uharfbuzz==0.57.0
