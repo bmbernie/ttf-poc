@@ -22,17 +22,11 @@ The tree, sky and gifts are static glyphs. CSS changes only the snow text's font
 
 A TrueType demo in the letter A. The font contains one scene and a program that deforms it.
 
-## How the animation works
-
 The player loads A through FreeType with the native TrueType interpreter. Horizontal size stays at 512 pixels per em. Vertical size steps from 512 through 607, providing a clock via `MPPEM`. Within that range the glyph program pins the stars and sun in place, writes a sine table to storage and calculates both edges of each wave using `RS`, `ADD`, `MUL` and `SCFS`.
 
-### Phase Coast in the browser
 
-Open [index.html](demos/phase_coast/index.html) directly in a modern browser (supporting CSS `:has()` and trigonometric functions such as `sin()`/`cos()`/`tan()`/`atan2()`). Keep `assets/fonts.css` and `assets/icon.svg` alongside it in the `assets` folder.
+## Orbital Loom
 
-Select **Test original TTF** to bypass the variation axes. Browser hinting,
-zoom, transforms and display scaling can change or prevent bytecode execution.
-For guaranteed native instruction playback use the Python player.
+## Doom
 
-After rebuilding PhaseCoast.ttf, regenerate PhaseCoastWeb.ttf and the embedded
-font stylesheet with `.venv/bin/python -m demos.phase_coast.webfont` (or `.\.venv\Scripts\python.exe -m demos.phase_coast.webfont` on Windows).
+
